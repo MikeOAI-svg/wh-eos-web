@@ -5300,7 +5300,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=251;
+const BUILD=254;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -5437,7 +5437,7 @@ function saveMeasurable(homeTeamId, rec, del, changedWeeks){
         else { srv.values=recCopy.values||{}; }
       } else team.measurables.push(recCopy);
       const ts=Date.now(); tx.set(ref,{ team:team, updatedAt:ts, updatedBy:email }); return { team:team, at:ts };
-    })).then(res=>{ _teamDocs[homeTeamId]=res.team; _teamAt[homeTeamId]=res.at; _baseAt[homeTeamId]=res.at; _shadowTeams[homeTeamId]=JSON.stringify(res.team); setSync("Saved"); })
+    })).then(res=>{ noteServerTeam(homeTeamId, res.team, res.at); setSync("Saved"); })   // never arm a stale whole-team overwrite (see noteServerTeam)
       .catch(e=>{ console.error("measurable multi-doc tx failed — falling back",e); persistMulti(); });
     return;
   }
@@ -5561,7 +5561,7 @@ function mergeTeamMulti(teamId, applyTeam){
              : JSON.parse(JSON.stringify((data.teams||[]).find(t=>t&&t.id===teamId)||{id:teamId}));
     applyTeam(team);
     const ts=Date.now(); tx.set(ref,{ team:team, updatedAt:ts, updatedBy:email }); return { team:team, at:ts };
-  })).then(res=>{ _teamDocs[teamId]=res.team; _teamAt[teamId]=res.at; _baseAt[teamId]=res.at; _shadowTeams[teamId]=JSON.stringify(res.team); setSync("Saved"); done(); })
+  })).then(res=>{ noteServerTeam(teamId, res.team, res.at); setSync("Saved"); done(); })   // never arm a stale whole-team overwrite (see noteServerTeam)
     .catch(e=>{ console.error("team merge tx failed — falling back",e); done(); persistMulti(); });
 }
 // Merge a team-scoped change onto the LATEST server copy in either storage mode — the safe replacement for a
@@ -5968,6 +5968,39 @@ let _baseAt={};                         // teamId -> the server version our LOCA
 let _companyAt=0;                        // updatedAt of the LATEST company doc we've received
 let _baseCompany=0;                      // the company version our LOCAL company fields are based on; a write refuses if the server moved past it (same guard the team docs use — closes the last shared-write lane, e.g. concurrent evaluations)
 function companyOf(d){ const c=Object.assign({}, d); delete c.teams; delete c.huddles; return c; }   // teams AND huddles live in their own docs, never in the company doc
+// BOARD BLINK GUARD signature (build 253). My Board aggregates across EVERY team (Rocks/measurables/to-dos I
+// own) plus the company doc (my direct reports off the chart, their ratings & QC schedules). So it can't use
+// the simple single-team guard — but almost every incoming write (another team's live L10, someone else's
+// scorecard number, presence) touches NOTHING my board shows. This builds a compact signature of exactly what
+// the board renders for ME; if it's byte-identical before and after a snapshot, skip the rebuild (stops the
+// whole board — and the scorecard input under your finger — from being torn down every few seconds). Includes
+// the whole company doc because the People/QC sections read the chart + pa; that doc changes rarely, so the
+// occasional extra rebuild it costs is fine. NEVER skips a real change: any difference ⇒ signature differs ⇒ rebuild.
+function boardSig(d){
+  const me=myName(); if(!me) return "";
+  const parts=[];
+  ((d&&d.teams)||[]).forEach(t=>{ if(!t||!t.id) return; const tag=t.id+"|"+(t.name||"");
+    (t.rocks||[]).forEach(r=>{ if(r&&sameName(r.owner,me)) parts.push("R|"+tag+"|"+JSON.stringify(r)); });
+    (t.measurables||[]).forEach(m=>{ if(m&&sameName(m.owner,me)) parts.push("M|"+tag+"|"+JSON.stringify(m)); });
+    (t.todos||[]).forEach(td=>{ if(td&&sameName(td.owner,me)) parts.push("T|"+tag+"|"+JSON.stringify(td)); });
+  });
+  parts.push("C|"+JSON.stringify(companyOf(d)));   // chart (my reports), pa (ratings), QC schedules
+  return parts.join("\n");
+}
+// PEOPLE / QUARTERLY-CONVERSATION blink guard signature (build 254). The People tab renders from the company
+// doc (pa = ratings/QC/notes, chart = reports) — but the open worksheet ALSO shows the person's Rocks &
+// measurables pulled from team docs, so it isn't company-only. Without a guard, every unrelated team write (any
+// other team's live L10, every few seconds) rebuilt the worksheet and SNAPPED the open "Observable behaviors"
+// panel shut. This signs exactly what the People view shows: the whole company doc, plus — when a worksheet is
+// open — that one person's Rocks/measurables across teams. Unchanged ⇒ skip the rebuild; any real change ⇒ rebuild.
+function peopleSig(d){
+  const parts=["C|"+JSON.stringify(companyOf(d))];
+  if(paPerson){ ((d&&d.teams)||[]).forEach(t=>{ if(!t||!t.id) return;
+    (t.rocks||[]).forEach(r=>{ if(r&&sameName(r.owner,paPerson)) parts.push("R|"+t.id+"|"+JSON.stringify([r.id,r.title,r.status,r.milestones])); });
+    (t.measurables||[]).forEach(m=>{ if(m&&sameName(m.owner,paPerson)) parts.push("M|"+t.id+"|"+JSON.stringify([m.id,m.name,m.goal,m.values])); });
+  }); }
+  return parts.join("\n");
+}
 // Every synced doc in the teams collection — operational teams PLUS cross-team huddle groups. The sync
 // layer (shadows, push, orphan-delete) treats them identically; only assembleMulti() and the domain code
 // tell them apart, so a huddle saves and is never orphan-deleted, yet never pollutes a team enumeration.
@@ -6009,7 +6042,7 @@ function adoptMulti(){
     scheduleAdoptMulti(); return;   // ONE coalesced retry — never a stack of full-workspace assemblies while someone types
   }
   const merged=assembleMulti(), json=JSON.stringify(merged);
-  if(json===lastAdopted) return;                 // nothing changed since our last adopt
+  if(json===lastAdopted){ _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; return; }   // content unchanged since our last adopt — just advance the version markers (the server only re-stamped what we already hold)
   lastAdopted=json;
   const sc=$("main")?$("main").scrollTop:0;
   const pend=pendingMeetingTodos();
@@ -6035,9 +6068,18 @@ function adoptMulti(){
   const companyOnlyView=(currentView==="evals"||currentView==="vision"||currentView==="proven"||currentView==="tools"||currentView==="admin"||currentView==="setup"||currentView==="guide");
   const companyUnaffected = _multiBooted && companyOnlyView && !sameAsScreen
      && JSON.stringify(companyOf(nextData))===JSON.stringify(companyOf(data));
+  // MY-BOARD BLINK GUARD: the board spans all teams + the company doc, so it isn't a single-team view — but a
+  // write that changes none of MY rocks/measurables/to-dos and nothing in the company doc can't change what it
+  // shows. Compute the board signature while `data` is still the on-screen state, BEFORE the reassign below.
+  const boardUnaffected = _multiBooted && currentView==="board" && !sameAsScreen
+     && boardSig(nextData)===boardSig(data);
+  // PEOPLE / QC blink guard (same shape): skip the rebuild when nothing the People view shows changed — this is
+  // what stops an unrelated team write from snapping the open "Observable behaviors" panel shut mid-conversation.
+  const peopleUnaffected = _multiBooted && currentView==="people" && !sameAsScreen
+     && peopleSig(nextData)===peopleSig(data);
   data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt;   // local data now reflects the received team + company versions
   const recovered = reMergeMeetingTodos(pend); if(recovered) saveL10(true);   // a To-Do you just added survived the per-team refresh
-  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected) && !recovered)){
+  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected) && !recovered)){
     // Preserve the caret: if the cursor is in a note/IDS box, put it back after the rebuild so a teammate's
     // edit elsewhere never yanks you out of what you're typing.
     const act=document.activeElement, fk=(act&&act.getAttribute)?act.getAttribute("data-lock"):null;
@@ -6049,6 +6091,20 @@ function adoptMulti(){
 }
 let _adoptMultiTimer=null;
 function scheduleAdoptMulti(){ clearTimeout(_adoptMultiTimer); _adoptMultiTimer=setTimeout(adoptMulti, 220); }   // coalesce a burst of teammate writes into ONE rebuild
+/* STALE-CLOBBER GUARD (build 252). When a team transaction (mergeTeam / saveMeasurable) succeeds or a whole-team
+   write is refused, we learn the SERVER's latest team — but our LOCAL data.teams copy is only refreshed later by
+   adoptMulti (which waits out typing/clicks). The old code set _baseAt to the server version AND the shadow to the
+   server JSON right away, so the very next save() saw "local ≠ shadow", passed the version guard, and wrote our
+   OLD local copy over the server — silently wiping a teammate's Rocks / measurables (TX Clinical lost 11 new
+   team-lead measurables this way). Now: record the server copy for adoption, keep the shadow = OUR local copy (so
+   staleness alone never triggers a write) and leave _baseAt untouched (so a real local edit against a moved server
+   is REFUSED, never clobbers). adoptMulti then brings local up to date and advances _baseAt itself. */
+function noteServerTeam(teamId, team, at){
+  _teamDocs[teamId]=team; _teamAt[teamId]=at;
+  const loc=allSyncTeams().find(t=>t&&t.id===teamId);
+  _shadowTeams[teamId]=loc?JSON.stringify(loc):JSON.stringify(team);
+  scheduleAdoptMulti();
+}
 function maybeMultiBoot(){ if(!_gotCompany||!_gotTeams) return; adoptMulti(); if(!_multiBooted){ _multiBooted=true; if(!booted) boot(); } }
 function ensureTeamsSub(){
   if(_teamsUnsub) return;
@@ -6063,7 +6119,10 @@ function ensureTeamsSub(){
       _healed=true; healFromLegacy(); return;
     }
     if(MULTI){ if(!_multiBooted) maybeMultiBoot(); else scheduleAdoptMulti(); }
-  }, err=>{ console.error("teams sync error",err); });
+  }, err=>{ console.error("teams sync error",err);
+    // A dropped listener used to stay dead for the rest of the session — that browser then sat on hours-old team
+    // data. Re-subscribe so it catches back up.
+    try{ if(_teamsUnsub) _teamsUnsub(); }catch(e){} _teamsUnsub=null; setTimeout(ensureTeamsSub, 4000); });
 }
 function healFromLegacy(){
   const legacy=(_companyState&&_companyState.legacyTeams)||[]; if(!legacy.length) return;
@@ -6117,7 +6176,7 @@ function persistMulti(){
       if(srvAt>baseAt) return { stale:true, team:(snap.exists&&snap.data()&&snap.data().team)||null, at:srvAt };
       const ts=Date.now(); tx.set(ref,{ team:obj, updatedAt:ts, updatedBy:email }); return { stale:false, at:ts };
     })).then(res=>{
-      if(res.stale){ if(res.team){ _teamDocs[t.id]=res.team; _teamAt[t.id]=res.at; _baseAt[t.id]=res.at; _shadowTeams[t.id]=JSON.stringify(res.team); }
+      if(res.stale){ if(res.team){ noteServerTeam(t.id, res.team, res.at); }   // adopt theirs; do NOT advance _baseAt here or the next save re-writes our stale copy over it
         setSync("Kept "+(t.name||"a team")+"'s latest — re-check your last change",true); }   // the teams onSnapshot re-adopts their version
       else { _teamAt[t.id]=res.at; _baseAt[t.id]=res.at; }
     }).catch(e=>console.error("team write",e));
@@ -13850,6 +13909,14 @@ function renderMyBoard(){
 
 /* ================= PEOPLE (PA + Quarterly Conversations) ================= */
 let paPerson=null;              // whose worksheet is open (supervisor view)
+// Which "Observable behaviors" panels are expanded, keyed "scope:coreValue". The panel is a native <details>,
+// whose open state is ephemeral DOM — a re-render (a rating click, or a background sync rebuild) recreates it
+// CLOSED. During a Quarterly Conversation the leader keeps a value's behaviors open while rating it, so we
+// remember what's open and re-apply it after every render. (Build 254 — the "clicking the dropdown glitches it
+// shut" fix; paired with the People blink guard so unrelated team writes stop rebuilding the worksheet at all.)
+let _paBehavOpen=new Set();
+function wirePaBehav(wrap){ if(!wrap) return; wrap.querySelectorAll(".pa-behav[data-behav]").forEach(d=>{
+  d.addEventListener("toggle",()=>{ try{ if(d.open) _paBehavOpen.add(d.dataset.behav); else _paBehavOpen.delete(d.dataset.behav); }catch(e){} }); }); }
 let paQuarter=null;             // null = current quarter; "YYYY-Qn" = a specific (possibly archived) quarter
 let paReport=false;             // true = show the company-wide Core Values rollup instead of the people list
 
@@ -14066,6 +14133,7 @@ function renderPeople(){
   }
 
   wrap.innerHTML=html;
+  wirePaBehav(wrap);   // remember which "Observable behaviors" panels are open so a re-render doesn't snap them shut
 
   // toolbar: quarter switch + company report
   { const qs=$("#pa-quarter"); if(qs) qs.onchange=()=>{ paQuarter=(qs.value===curQuarter()?null:qs.value); renderPeople(); }; }
@@ -14144,7 +14212,7 @@ function paGrid(rating, scope, readOnly){
   const cvs=CORE_VALUES.map(c=>`<div class="pa-line" data-cv="${c.k}">
       <div class="pl-label">${esc(c.label)}${c.tagline?`<small class="pl-tag">${esc(c.tagline)}</small>`:""}</div>
       <div class="pl-btns">${readOnly?`<span class="ro-val ${rating.v[c.k]==="-"?"bad":rating.v[c.k]==="+/-"?"mid":"good"}">${rating.v[c.k]||"—"}</span>`:rateBtns(rating.v[c.k])}</div></div>
-    ${(c.behaviors&&c.behaviors.length)?`<details class="pa-behav"><summary>Observable behaviors</summary><ul>${c.behaviors.map(b=>`<li>${esc(b)}</li>`).join("")}</ul></details>`:""}`).join("");
+    ${(c.behaviors&&c.behaviors.length)?`<details class="pa-behav" data-behav="${scope}:${c.k}" ${_paBehavOpen.has(scope+":"+c.k)?"open":""}><summary>Observable behaviors</summary><ul>${c.behaviors.map(b=>`<li>${esc(b)}</li>`).join("")}</ul></details>`:""}`).join("");
   const gs=GWC_KEYS.map(g=>`<div class="pa-line" data-gwc="${g.k}">
       <div class="pl-label">${esc(g.label)}<small>${esc(scope==="self"?g.qSelf:g.q)}</small></div>
       <div class="pl-btns">${readOnly?`<span class="ro-val ${rating[g.k]==="N"?"bad":"good"}">${rating[g.k]||"—"}</span>`:ynBtns(rating[g.k])}</div></div>`).join("");
@@ -14266,6 +14334,7 @@ function renderPAWorksheet(){
         <div class="hint" style="margin-top:7px;line-height:1.45"><b>Reset</b> re-opens it and clears your ratings, notes &amp; answers — it keeps ${esc(person)}'s own self-assessment.<br><b>Delete</b> removes the whole ${esc(qLabel(q))} record from ${esc(person)}'s history.</div>
       </div>`:`<div style="margin-bottom:30px"></div>`}`;
 
+  wirePaBehav(wrap);   // keep each value's "Observable behaviors" panel open across rating clicks & background syncs
   const back=()=>{ paPerson=null; renderPeople(); };
   $("#pa-back").onclick=back; $("#pa-back2").onclick=back;
   // Open a PAST quarter's full conversation straight from the track record (read-only archive).
