@@ -61,7 +61,8 @@
   .brandbar .bell{margin-left:0}   /* the WH mark now owns the right-push; keep bell right beside it */
   /* Signed-in staff name, top right — personalizes the platform per user */
   .user-badge{display:inline-flex; align-items:center; gap:7px; padding:4px 11px 4px 4px; border:1px solid var(--border); border-radius:999px; background:var(--card); max-width:210px}
-  .ub-av{width:24px; height:24px; border-radius:50%; background:var(--accent); color:#fff; font-size:10.5px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; letter-spacing:.3px}
+  .ub-av{width:24px; height:24px; border-radius:50%; background:var(--accent); color:#fff; font-size:10.5px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; letter-spacing:.3px; overflow:hidden}
+  .ub-av.has-photo{background:transparent}
   .ub-name{font-size:12.5px; font-weight:700; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   @media(max-width:560px){ .ub-name{display:none} .user-badge{padding:3px; max-width:none} }
   .brand-word .dot{color:var(--accent); margin:0 1px}
@@ -589,6 +590,9 @@
   .d3node.d3-side-card{border-style:dashed;border-top-style:solid}   /* side reports read as attached-to-the-side */
   .d3-side-wrap foreignObject{overflow:visible}
   .d3-body{flex:1;min-height:0;overflow:hidden;cursor:pointer}
+  .d3-avs{display:flex;gap:4px;justify-content:center;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+  .d3-avs .avatar{box-shadow:0 1px 3px rgba(0,0,0,.18);border:1.5px solid var(--card)}
+  .d3-av-more{font-size:11px;font-weight:800;color:var(--muted);align-self:center}
   .d3-role{font-weight:800;font-size:13.5px;color:var(--text);line-height:1.2}
   .d3-name{font-size:12px;color:var(--text);margin-top:2px;font-weight:700}
   .d3-l10{display:inline-block;margin-top:4px;font-size:8.5px;font-weight:800;letter-spacing:.05em;color:#fff;
@@ -5300,7 +5304,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=254;
+const BUILD=255;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -8349,6 +8353,36 @@ function knownPeople(){
   });
   return [...m.values()].sort((a,b)=>a.localeCompare(b));
 }
+/* ===== Profile photos =====
+   A person's photo lives on their data.people entry as {url,path} — just a URL, so it's tiny in Firestore
+   and syncs to everyone via the company doc. The JPEG itself sits in Firebase Storage (same compress→upload
+   pipeline as headline photos: uploadImage()). Seats carry NAMES, not emails, so we map seat name → person
+   by name (case-insensitive) to show the right face on the chart. */
+function personByName(name){ if(!name) return null; return (data.people||[]).find(p=>p&&sameName(p.name,name))||null; }
+function photoForName(name){ const p=personByName(name); const u=p&&p.photo&&p.photo.url; return u||""; }
+function myPerson(){ const e=(myEmail()||""); if(!e) return null; return (data.people||[]).find(p=>p&&(p.email||"").trim().toLowerCase()===e)||null; }
+function myPhotoUrl(){ const p=myPerson(); return (p&&p.photo&&p.photo.url)||""; }
+function initialsOf(name){ const parts=String(name||"").trim().split(/\s+/); return (((parts[0]||"")[0]||"")+((parts.length>1?parts[parts.length-1]:"")[0]||"")).toUpperCase()||"?"; }
+function avatarColor(name){ let h=0; const s=String(name||""); for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))>>>0; return "hsl("+(h%360)+" 42% 44%)"; }   // deterministic so each person's initials circle keeps one colour
+// One round avatar — the photo if we have one, else a coloured initials circle. Fully inline-styled so it
+// renders identically inside Setup AND inside the chart's d3 <foreignObject>. `size` is px (default 30).
+function avatarHtml(name, size){
+  const u=photoForName(name), d=size||30;
+  const base="width:"+d+"px;height:"+d+"px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;vertical-align:middle;";
+  if(u) return '<span class="avatar" title="'+esc(name)+'" style="'+base+'background:var(--border)"><img src="'+esc(u)+'" alt="" style="width:100%;height:100%;object-fit:cover;display:block"></span>';
+  return '<span class="avatar ini" title="'+esc(name)+'" style="'+base+'background:'+avatarColor(name)+';color:#fff;font-weight:800;line-height:1;font-size:'+Math.round(d*0.4)+'px">'+esc(initialsOf(name))+'</span>';
+}
+// Set (or clear) the signed-in person's photo. Mirrors claimName(): write MY people entry locally AND merge
+// the same delta onto the latest company doc so a sync can never revert it.
+function setMyPhoto(photo){
+  const e=(myEmail()||"").trim().toLowerCase(); if(!e) return;
+  data.people=data.people||[];
+  const p=data.people.find(x=>x&&(x.email||"").trim().toLowerCase()===e);
+  if(!p) return;   // you must be placed (have a name) before you can have a photo
+  if(photo) p.photo=photo; else delete p.photo;
+  mergeCompany(comp=>{ comp.people=comp.people||[]; const cp=comp.people.find(x=>x&&(x.email||"").trim().toLowerCase()===e); if(cp){ if(photo) cp.photo=photo; else delete cp.photo; } });
+  if(booted) switchView(currentView);   // repaint Setup + chart + badge with the new face
+}
 let whoAsked=false;
 function maybeAskWhoAmI(){
   if(whoAsked || !myEmail() || myName()) return;   // already claimed, or not signed in
@@ -10663,8 +10697,9 @@ const seatRoles=s=>(s.responsibilities||[]).filter(r=>r&&r.trim());
 function d3NodeH(s){ if(!s) return 1;
   const nm=Math.max(1,seatNames(s).length), l10=s.l10?16:0, lma=seatRoles(s), CPL=30;
   const openPad=(seatNames(s).length && seatOpenCount(s)>0)?15:0;   // room for the "+N open" chip beside the names
+  const avRow=seatNames(s).length?42:0;   // one row of 34px avatars + margin, only on filled seats
   let lines=0; lma.forEach(t=>{ lines += Math.max(1, Math.ceil(String(t).length/CPL)); });
-  return 34 + nm*15 + l10 + openPad + (lma.length?(lines*15+8):0) + 30;
+  return 34 + avRow + nm*15 + l10 + openPad + (lma.length?(lines*15+8):0) + 30;
 }
 /* ===== Drag a box onto another to change who it reports to =====
    Pointer-based so it works with the pan/zoom viewport. Node pointerdown starts a potential drag (and
@@ -10792,8 +10827,10 @@ function d3NodeCard(s, hasKids, collapsed, isSide){
   const nameHtml = vac
     ? (open>1?`${open} open spots`:"Open seat")
     : names.map(esc).join(", ")+(open>0?` <span class="open-spots">+${open} open</span>`:"");
+  const avs = vac ? "" : `<div class="d3-avs">${names.slice(0,5).map(n=>avatarHtml(n,34)).join("")}${names.length>5?`<span class="d3-av-more">+${names.length-5}</span>`:""}</div>`;
   return `<div class="d3node ${vac?"vac":""} ${s.color?("c-"+s.color):""} ${s.l10?"is-l10":""} ${isSide?"d3-side-card":""}">
     <div class="d3-body" data-seat-edit="${s.id}">
+      ${avs}
       <div class="d3-role">${esc(s.role)||"Untitled"}</div>
       <div class="d3-name">${nameHtml}</div>
       ${s.l10?'<div class="d3-l10">✓ L10 TEAM</div>':""}
@@ -14617,6 +14654,17 @@ function renderSetup(){
       <div class="signed-in"><div class="who">${myName()?esc(myName()):'<span style="color:var(--accent)">Not set</span>'}
         <small>${myName()?"Rocks &amp; To-Dos owned by this name notify you":"Set this to get notifications"}</small></div>
         <button class="btn ghost sm" id="s-whoami">Change</button></div></div>
+    ${myName()?`<div class="field"><label>Profile photo</label>
+      <div class="signed-in">
+        <div style="display:flex; align-items:center; gap:12px; min-width:0">
+          <span id="s-photo-av">${avatarHtml(myName(),52)}</span>
+          <div class="who" style="min-width:0"><small>Shows on your Accountability Chart seat and across HEART.OS</small></div>
+        </div>
+        <div style="display:flex; gap:6px; flex:none">
+          <button class="btn ghost sm" id="s-photo">${myPhotoUrl()?"Change":"Add photo"}</button>
+          ${myPhotoUrl()?'<button class="btn ghost sm" id="s-photo-rm">Remove</button>':""}
+        </div></div>
+      <span class="img-status" id="s-photo-status" style="display:block; margin-top:4px"></span></div>`:""}
     <div style="margin-top:18px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--card)">
       <div class="hint" style="margin:0">A team's <b>Week&nbsp;1 date, departments</b> and the <b>quarter close-out</b> now live on that team's <b>Scorecard</b> — tap the <b>⚙</b> there. Adding or removing <b>teams &amp; people</b> (leaders, reporting, rosters, editors) is in <b>Admin</b>.</div>
     </div>
@@ -14630,6 +14678,8 @@ function renderSetup(){
 
   $("#s-signout").onclick=()=>{ if(confirm("Sign out of Warriors Heart?")) window.signOutApp(); };
   $("#s-whoami").onclick=()=>askWhoAmI();
+  { const pv=$("#s-photo"); if(pv) pv.onclick=()=> pickAndUpload(img=>setMyPhoto({url:img.url, path:img.path}), $("#s-photo-status")); }
+  { const prm=$("#s-photo-rm"); if(prm) prm.onclick=()=>{ if(confirm("Remove your profile photo?")) setMyPhoto(null); }; }
   { const e=$("#s-export"); if(e) e.onclick=exportData; }
   { const i=$("#s-import"); if(i) i.onclick=()=>$("#importFile").click(); }
 }
@@ -14674,7 +14724,9 @@ function renderUserBadge(){
   const parts=nm.trim().split(/\s+/);
   const initials=(((parts[0]||"")[0]||"")+((parts.length>1?parts[parts.length-1]:"")[0]||"")).toUpperCase();
   const av=$("#userAv"), nmEl=$("#userName");
-  if(av) av.textContent=initials;
+  if(av){ const u=photoForName(nm);
+    if(u){ av.innerHTML='<img src="'+esc(u)+'" alt="" style="width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit">'; av.classList.add("has-photo"); }
+    else { av.innerHTML=""; av.textContent=initials; av.classList.remove("has-photo"); } }
   if(nmEl) nmEl.textContent=nm;   // textContent — never esc() needed, and never HTML
   b.title="Signed in as "+nm;
   b.style.display="";
