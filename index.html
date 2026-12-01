@@ -1207,6 +1207,7 @@
   .pa-table td.rc{font-weight:800}
   .pa-table td.rc.good{color:var(--pa-good)} .pa-table td.rc.mid{color:var(--amber)} .pa-table td.rc.bad{color:var(--pa-bad)}
   .self-tick{display:block;font-size:10px;font-weight:700;color:var(--pa-good);margin-top:1px}
+  .myqc-txt{white-space:pre-wrap;padding:8px 11px;border:1px solid var(--border);border-radius:10px;background:var(--bg);font-size:13px;line-height:1.45}
   .self-none{display:block;font-size:10px;font-weight:600;color:var(--faint);margin-top:1px}
   .pa-legend{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 2px 0;font-size:11px;color:var(--muted)}
   .pa-legend b{font-size:10px;letter-spacing:.5px;text-transform:uppercase}
@@ -5345,7 +5346,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=258;
+const BUILD=260;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6061,6 +6062,22 @@ function peopleSig(d){
   }); }
   return parts.join("\n");
 }
+// ---- Sub-view blink guards (build 260) ----
+// Four more views were rebuilding on syncs that couldn't change what they show. The Accountability chart and V/TO
+// share the Vision screen and were torn down + rebuilt on EVERY company-doc write (a V/TO edit, a headline, a hire
+// date, someone claiming a name) — the "AC flickers / lags / a tap doesn't take" reports, because the d3 tree does a
+// full innerHTML="" rebuild and a tap landing mid-rebuild resolves against a re-centered layout. Health and Company
+// Rocks roll up every team and were never guarded at all, so another team's per-second live-meeting tick rebuilt them
+// ("dashboards glitch every few seconds"). Each signature below signs ONLY the inputs its own view renders from, so a
+// rebuild still fires on a real change and is skipped otherwise — same proven shape as boardSig / peopleSig / pulseSig.
+function acSig(d){ return JSON.stringify([ (d&&d.accountability)||null, (d&&d.accountabilityDraft)||null,
+  ((d&&d.people)||[]).map(p=>[p&&p.name, p&&p.photo&&p.photo.url]) ]); }   // seats + draft + the names/photos the avatars show
+function vtoSig(d){ return JSON.stringify((d&&d.vto)||null); }   // V/TO (incl. facility plans + SWOT) — company-doc only
+// teamQuietSig: every team's full slice EXCEPT the live-meeting object (the one field that ticks every second during a
+// live L10) + the whole company doc. The cross-team roll-ups (Health, Company Rocks) use it: it STILL changes on any
+// real edit — a rock status, a scorecard cell, an issue, a member — so their numbers are never stale; it only ignores
+// the live-meeting churn that those views don't display.
+function teamQuietSig(d){ return JSON.stringify(((d&&d.teams)||[]).map(t=>{ if(!t) return t; const c=Object.assign({},t); delete c.liveMeeting; return c; }))+"|C|"+JSON.stringify(companyOf(d)); }
 // Every synced doc in the teams collection — operational teams PLUS cross-team huddle groups. The sync
 // layer (shadows, push, orphan-delete) treats them identically; only assembleMulti() and the domain code
 // tell them apart, so a huddle saves and is never orphan-deleted, yet never pollutes a team enumeration.
@@ -6140,9 +6157,19 @@ function adoptMulti(){
   // MEETING-PULSE blink guard (build 258): skip the rebuild when nothing on the Pulse board changed.
   const pulseUnaffected = _multiBooted && currentView==="pulse" && !sameAsScreen
      && pulseSig(nextData)===pulseSig(data);
+  // VISION sub-view guard (build 260): the chart and V/TO share this screen. Skip the rebuild when the sub-view the
+  // user is actually looking at is unchanged — a V/TO edit no longer tears down the chart, and a chart/photo edit no
+  // longer rebuilds V/TO. This is what stops the AC flicker/lag and the mid-interaction tap misses.
+  const visionUnaffected = _multiBooted && currentView==="vision" && !sameAsScreen
+     && (visionMode==="vto" ? vtoSig(nextData)===vtoSig(data) : acSig(nextData)===acSig(data));
+  // HEALTH + COMPANY-ROCKS roll-up guards (build 260): skip when only live-meeting churn arrived (see teamQuietSig).
+  const healthUnaffected = _multiBooted && currentView==="health" && !sameAsScreen
+     && teamQuietSig(nextData)===teamQuietSig(data);
+  const coRocksUnaffected = _multiBooted && currentView==="rocks" && rocksMode==="company" && !sameAsScreen
+     && teamQuietSig(nextData)===teamQuietSig(data);
   data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt;   // local data now reflects the received team + company versions
   const recovered = reMergeMeetingTodos(pend); if(recovered) saveL10(true);   // a To-Do you just added survived the per-team refresh
-  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected) && !recovered)){
+  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected||visionUnaffected||healthUnaffected||coRocksUnaffected) && !recovered)){
     // Preserve the caret: if the cursor is in a note/IDS box, put it back after the rebuild so a teammate's
     // edit elsewhere never yanks you out of what you're typing.
     const act=document.activeElement, fk=(act&&act.getAttribute)?act.getAttribute("data-lock"):null;
@@ -11078,8 +11105,9 @@ function renderChartD3(keepView){
       // Record only the press point at pointerdown; resolve WHICH control at pointerUP against the layout as it
       // stands then — the chart can re-center between down and up, so a control resolved at down-time goes stale.
       host.addEventListener("pointerdown", e=>{ host.__tx=e.clientX; host.__ty=e.clientY; host.__armed=true; }, true);
+      host.addEventListener("pointercancel", ()=>{ host.__armed=false; }, true);   // a cancelled gesture must not leave us armed to misfire on a later stray pointerup
       host.addEventListener("pointerup", e=>{ if(!host.__armed) return; host.__armed=false;
-        if((Math.abs(e.clientX-host.__tx)+Math.abs(e.clientY-host.__ty))>=6) return;   // moved = a pan, not a tap
+        if((Math.abs(e.clientX-host.__tx)+Math.abs(e.clientY-host.__ty))>=10) return;   // moved = a pan, not a tap. 10px manhattan (was 6) forgives finger jitter on a touch tap — a real pan moves far more, so this only reclassifies a jittery tap back to a tap (build 260, "little buttons need a second tap")
         const el=controlAt(e.clientX,e.clientY); if(!el) return;
         if("seatCollapse" in el.dataset) d3ToggleCollapse(el.dataset.seatCollapse);
         else if("seatAdd" in el.dataset) addSeatUnder(el.dataset.seatAdd);
@@ -14544,6 +14572,10 @@ function renderPeople(){
       <div class="field"><label>${esc(QC_LEADER_ASK_SELF)}</label><textarea data-selfqc="leaderAsk" rows="2" ${archived?"readonly":""} placeholder="${archived?"":"What would help you most…"}">${esc(sq.leaderAsk||"")}</textarea></div>
     </div>`;
 
+  // ── my completed conversations (build 259) — once my leader marks a quarter COMPLETE, I can read back my final
+  //    PA and both commitments. Nothing else (no draft read, no five-question notes, no below-the-bar notes).
+  html+=myConversationsHtml(me);
+
   // ── supervisor dashboard: every direct report's ratings + GWC at a glance
   if(reports.length){
     const selfCount=archived?0:reports.filter(p=>{ const rr=paRec(p,q,false); return rr&&rateDone(rr.self); }).length;
@@ -14580,6 +14612,7 @@ function renderPeople(){
 
   wrap.innerHTML=html;
   wirePaBehav(wrap);   // remember which "Observable behaviors" panels are open so a re-render doesn't snap them shut
+  wrap.querySelectorAll("details.myqc[data-myqc]").forEach(d=>d.addEventListener("toggle",()=>{ try{ if(d.open) _myQcOpen.add(d.dataset.myqc); else _myQcOpen.delete(d.dataset.myqc); }catch(e){} }));
 
   // toolbar: quarter switch + company report
   { const qs=$("#pa-quarter"); if(qs) qs.onchange=()=>{ paQuarter=(qs.value===curQuarter()?null:qs.value); renderPeople(); }; }
@@ -14610,6 +14643,33 @@ function renderPeople(){
 /* Quarterly Conversations only mean something as a TREND — "are they moving?" The records
    are already per person per quarter; this reads them back. Final rating is what stands;
    fall back to the leader's read for quarters that were never formally closed. */
+/* "My Quarterly Conversations" (build 259) — an employee's own read-only record of every COMPLETED conversation,
+   so they can reflect back on what was agreed. Per Michael: their completed PA and the commitments — NOTHING
+   else. ONLY status==="complete" records; shows the FINAL rating (never the leader's draft `sup`) plus
+   qc.commitReport / qc.commitLeader. The five-question notes, leaderAsk and below-the-bar notes are NOT shown. Open quarters stay hidden so a rating is never seen before the conversation. */
+let _myQcOpen=new Set();   // which quarters' <details> are expanded, so a background re-render doesn't snap them shut
+function myCompletedQcs(me){
+  return (data.pa||[]).filter(r=>r&&sameName(r.person,me)&&r.status==="complete"&&rateDone(r.final))
+    .sort((a,b)=>String(b.quarter).localeCompare(String(a.quarter)));
+}
+function myConversationsHtml(me){
+  const list=myCompletedQcs(me);
+  const head=`<div class="sec-title" style="margin-top:22px">My Quarterly Conversations</div>
+    <div class="hint" style="margin:0 2px 10px">Every conversation your leader has marked complete — your final People Analyzer and the commitments you both made. Read-only, so you can look back and reflect.</div>`;
+  if(!list.length) return head+`<div class="hint" style="margin:0 2px 6px">No completed conversations yet. Once your leader marks one complete, it shows up here.</div>`;
+  const ans=(label,txt)=>(txt||"").trim()?`<div class="field"><label>${esc(label)}</label><div class="myqc-txt">${esc(txt)}</div></div>`:"";
+  const cards=list.map(r=>{ const qc=r.qc||{};
+    const commits=ans("What I committed to", qc.commitReport)+ans("What my leader committed to", qc.commitLeader);
+    return `<details class="card myqc" data-myqc="${esc(r.quarter)}" ${_myQcOpen.has(r.quarter)?"open":""} style="margin-bottom:8px">
+      <summary style="cursor:pointer;font-weight:700">${esc(qLabel(r.quarter))} conversation${qc.held?` <span class="hint" style="font-weight:500">· held ${fmtShort(qc.held)}</span>`:""}</summary>
+      <div style="margin-top:10px">
+        <div class="hint" style="margin:0 2px 6px"><b>Your People Analyzer</b> — the final rating you and your leader landed on.</div>
+        ${paGrid(r.final,"myqc",true)}
+        <div class="sec-title" style="margin-top:14px">Commitments</div>
+        ${commits||`<div class="hint">No commitments were recorded for this quarter.</div>`}
+      </div></details>`; }).join("");
+  return head+cards;
+}
 function paHistoryFor(person, excludeQuarter){
   return (data.pa||[])
     .filter(r=>r&&sameName(r.person,person)&&r.quarter!==excludeQuarter)
