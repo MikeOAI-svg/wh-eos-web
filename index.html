@@ -591,8 +591,7 @@
   .d3-side-wrap foreignObject{overflow:visible}
   .d3-body{flex:1;min-height:0;overflow:hidden;cursor:pointer}
   .d3-avs{display:flex;gap:4px;justify-content:center;align-items:center;flex-wrap:wrap;margin-bottom:6px}
-  .d3-avs .avatar{box-shadow:0 1px 3px rgba(0,0,0,.18);border:1.5px solid var(--card)}
-  .d3-av-more{font-size:11px;font-weight:800;color:var(--muted);align-self:center}
+  .d3-avs .avatar{box-sizing:border-box;box-shadow:0 1px 3px rgba(0,0,0,.18);border:1.5px solid var(--card)}
   .d3-role{font-weight:800;font-size:13.5px;color:var(--text);line-height:1.2}
   .d3-name{font-size:12px;color:var(--text);margin-top:2px;font-weight:700}
   .d3-l10{display:inline-block;margin-top:4px;font-size:8.5px;font-weight:800;letter-spacing:.05em;color:#fff;
@@ -5304,7 +5303,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=255;
+const BUILD=256;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -8359,7 +8358,9 @@ function knownPeople(){
    pipeline as headline photos: uploadImage()). Seats carry NAMES, not emails, so we map seat name → person
    by name (case-insensitive) to show the right face on the chart. */
 function personByName(name){ if(!name) return null; return (data.people||[]).find(p=>p&&sameName(p.name,name))||null; }
-function photoForName(name){ const p=personByName(name); const u=p&&p.photo&&p.photo.url; return u||""; }
+// First people entry for this name that actually HAS a photo — so a name-only admin-set entry and an
+// email-keyed self entry never shadow each other (whichever carries the photo wins).
+function photoForName(name){ if(!name) return ""; for(const p of (data.people||[])){ if(p&&sameName(p.name,name)){ const u=p.photo&&p.photo.url; if(u) return u; } } return ""; }
 function myPerson(){ const e=(myEmail()||""); if(!e) return null; return (data.people||[]).find(p=>p&&(p.email||"").trim().toLowerCase()===e)||null; }
 function myPhotoUrl(){ const p=myPerson(); return (p&&p.photo&&p.photo.url)||""; }
 function initialsOf(name){ const parts=String(name||"").trim().split(/\s+/); return (((parts[0]||"")[0]||"")+((parts.length>1?parts[parts.length-1]:"")[0]||"")).toUpperCase()||"?"; }
@@ -8374,14 +8375,31 @@ function avatarHtml(name, size){
 }
 // Set (or clear) the signed-in person's photo. Mirrors claimName(): write MY people entry locally AND merge
 // the same delta onto the latest company doc so a sync can never revert it.
+// Put `photo` on the person named `name` within `list`, normalizing: exactly ONE matching entry carries the
+// photo and every other same-name entry gets it cleared — so a name-only admin row and an email-keyed self row
+// can never end up both holding (or both missing) a face. Prefers an email-keyed row to hold it; creates a
+// name-only row only when none exists. photo=null clears it from every matching row.
+function applyPersonPhoto(list, name, photo){
+  const nm=(name||"").trim(); if(!nm) return;
+  const matches=(list||[]).filter(p=>p&&sameName(p.name,nm));
+  if(!matches.length){ if(photo) list.push({name:nm, photo}); return; }
+  const holder=matches.find(p=>(p.email||"").trim()) || matches[0];   // the login row owns it when there is one
+  matches.forEach(p=>{ if(p===holder){ if(photo) p.photo=photo; else delete p.photo; } else delete p.photo; });
+}
+// The signed-in person sets/clears their OWN photo (Setup).
 function setMyPhoto(photo){
-  const e=(myEmail()||"").trim().toLowerCase(); if(!e) return;
-  data.people=data.people||[];
-  const p=data.people.find(x=>x&&(x.email||"").trim().toLowerCase()===e);
-  if(!p) return;   // you must be placed (have a name) before you can have a photo
-  if(photo) p.photo=photo; else delete p.photo;
-  mergeCompany(comp=>{ comp.people=comp.people||[]; const cp=comp.people.find(x=>x&&(x.email||"").trim().toLowerCase()===e); if(cp){ if(photo) cp.photo=photo; else delete cp.photo; } });
+  const nm=myName(); if(!nm) return;   // you must be placed (have a name) before you can have a photo
+  data.people=data.people||[]; applyPersonPhoto(data.people, nm, photo);
+  mergeCompany(comp=>{ comp.people=comp.people||[]; applyPersonPhoto(comp.people, nm, photo); });
   if(booted) switchView(currentView);   // repaint Setup + chart + badge with the new face
+}
+// An admin sets/clears ANOTHER person's photo, matched by NAME. The person may have no login yet (they exist
+// only as a seat name / Rock owner) — applyPersonPhoto then creates a name-only row just to hold the photo.
+function setPhotoForName(name, photo){
+  if(!canManagePeople()) return;
+  data.people=data.people||[]; applyPersonPhoto(data.people, name, photo);
+  mergeCompany(comp=>{ comp.people=comp.people||[]; applyPersonPhoto(comp.people, name, photo); });
+  if(booted) switchView(currentView);
 }
 let whoAsked=false;
 function maybeAskWhoAmI(){
@@ -8838,10 +8856,15 @@ function renderAdmin(){
     const isAdm=cem&&isAdminEmail(cem), isOwn=cem&&isOwnerAdmin(cem);
     const badge=isAdm?`<span style="display:inline-block;margin-left:6px;font-size:10px;font-weight:800;letter-spacing:.04em;padding:1px 7px;border-radius:999px;background:var(--accent);color:#fff;vertical-align:1px">${isOwn?"OWNER":"ADMIN"}</span>`:"";
     const me=sameName(n,myName());
+    const hasPhoto=!!photoForName(n);
     return `<div class="adm-row" data-pname="${esc(String(n).toLowerCase())}">
-      <div><div class="nm">${esc(n)}${badge}${me?' <span style="color:var(--muted);font-weight:600">· you</span>':""}</div>
-        <div class="em">${claim?esc(claim.email):"no login linked"}${claim&&claim.wantRole?` · <span style="color:var(--accent);font-weight:600">says: “${esc(claim.wantRole)}”</span>`:""}</div></div>
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        ${avatarHtml(n,34)}
+        <div style="min-width:0"><div class="nm">${esc(n)}${badge}${me?' <span style="color:var(--muted);font-weight:600">· you</span>':""}</div>
+        <div class="em">${claim?esc(claim.email):"no login linked"}${claim&&claim.wantRole?` · <span style="color:var(--accent);font-weight:600">says: “${esc(claim.wantRole)}”</span>`:""}</div></div></div>
       <div class="adm-actions">
+        <button class="btn ghost sm" data-set-photo="${esc(n)}">${hasPhoto?"Change photo":"Add photo"}</button>
+        ${hasPhoto?`<button class="btn ghost sm" data-rm-photo="${esc(n)}">Remove photo</button>`:""}
         <button class="btn ghost sm" data-assign-teams="${esc(n)}">Assign teams</button>
         ${cem?`<button class="btn ghost sm" data-resend-invite="${esc(cem)}" data-resend-name="${esc(n)}">Resend invite</button>`:""}
         ${isAdm&&!isOwn?`<button class="btn ghost sm" data-revoke-admin="${esc(cem)}">Remove admin</button>`:""}
@@ -8932,6 +8955,9 @@ function renderAdmin(){
     save(); renderAdmin(); refreshAdminNav();
   });
   wrap.querySelectorAll("[data-del-person]").forEach(b=>{ if(!b.disabled) b.onclick=()=>deletePerson(b.dataset.delPerson); });
+  wrap.querySelectorAll("[data-set-photo]").forEach(b=>b.onclick=()=>{ const nm=b.dataset.setPhoto;
+    pickAndUpload(img=>setPhotoForName(nm,{url:img.url,path:img.path}), null); });   // onDone re-renders the row; errors alert; cancel = no-op
+  wrap.querySelectorAll("[data-rm-photo]").forEach(b=>b.onclick=()=>{ const nm=b.dataset.rmPhoto; if(confirm("Remove "+nm+"’s profile photo?")) setPhotoForName(nm,null); });
   wrap.querySelectorAll("[data-team-editors]").forEach(b=>b.onclick=()=>manageTeamEditors(b.dataset.teamEditors));
   wrap.querySelectorAll("[data-assign-teams]").forEach(b=>b.onclick=()=>assignTeams(b.dataset.assignTeams));
   // Resend the branded "set your password" invite (links expire ~1h, so this is how you re-send one).
@@ -10692,12 +10718,18 @@ function saveCollapse(){ try{ localStorage.setItem("eostracker.accollapse", JSON
 let acLma=(function(){ try{ return new Set(JSON.parse(localStorage.getItem("eostracker.aclma")||"[]")); }catch(e){ return new Set(); } })();
 function saveLma(){ try{ localStorage.setItem("eostracker.aclma", JSON.stringify([...acLma])); }catch(e){} }
 const seatRoles=s=>(s.responsibilities||[]).filter(r=>r&&r.trim());
+// Seat avatars: one size, shared by the card renderer AND the height calc so they always agree. The usable
+// row width is nodeWidth(228) minus the .d3node 10px side padding on each side = 208px.
+const AV_SIZE=32, AV_GAP=4, AV_ROW_W=208;
+function avatarsPerRow(){ return Math.max(1, Math.floor((AV_ROW_W+AV_GAP)/(AV_SIZE+AV_GAP))); }
 /* Height of a chart node's card, accounting for LMA lines that WRAP (so nothing gets clipped). ~30 chars fit
    on one wrapped line in a 228px box; a longer responsibility takes proportionally more vertical room. */
 function d3NodeH(s){ if(!s) return 1;
   const nm=Math.max(1,seatNames(s).length), l10=s.l10?16:0, lma=seatRoles(s), CPL=30;
   const openPad=(seatNames(s).length && seatOpenCount(s)>0)?15:0;   // room for the "+N open" chip beside the names
-  const avRow=seatNames(s).length?42:0;   // one row of 34px avatars + margin, only on filled seats
+  // Avatar block: EVERY occupant shows, wrapping to as many rows as it takes (matches the .d3-avs flex-wrap).
+  const nAv=seatNames(s).length;
+  const avRow=nAv ? Math.ceil(nAv/avatarsPerRow())*(AV_SIZE+AV_GAP)+6 : 0;
   let lines=0; lma.forEach(t=>{ lines += Math.max(1, Math.ceil(String(t).length/CPL)); });
   return 34 + avRow + nm*15 + l10 + openPad + (lma.length?(lines*15+8):0) + 30;
 }
@@ -10827,7 +10859,7 @@ function d3NodeCard(s, hasKids, collapsed, isSide){
   const nameHtml = vac
     ? (open>1?`${open} open spots`:"Open seat")
     : names.map(esc).join(", ")+(open>0?` <span class="open-spots">+${open} open</span>`:"");
-  const avs = vac ? "" : `<div class="d3-avs">${names.slice(0,5).map(n=>avatarHtml(n,34)).join("")}${names.length>5?`<span class="d3-av-more">+${names.length-5}</span>`:""}</div>`;
+  const avs = vac ? "" : `<div class="d3-avs">${names.map(n=>avatarHtml(n,AV_SIZE)).join("")}</div>`;   // ALL occupants — no cap (a 20-person seat shows 20 faces, wrapping to more rows)
   return `<div class="d3node ${vac?"vac":""} ${s.color?("c-"+s.color):""} ${s.l10?"is-l10":""} ${isSide?"d3-side-card":""}">
     <div class="d3-body" data-seat-edit="${s.id}">
       ${avs}
