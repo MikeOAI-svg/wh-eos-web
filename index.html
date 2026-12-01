@@ -13088,7 +13088,7 @@ function renderSegContent(i){
             : `<button class="btn" id="ids-solved">Mark Solved</button>`}
         </div></div>`;
       c.querySelectorAll(".ids-ta").forEach(t=>t.oninput=()=>{ active.ids[t.dataset.f]=t.value; touchLock("ids:"+active.id+":"+t.dataset.f); saveL10(); });
-      const back=()=>{ meeting.activeIssue=null; renderSegContent(i); };
+      const back=()=>{ meeting.activeIssue=null; bumpNav(); saveL10(true); renderSegContent(i); };   // persist the close with a nav bump — without it, activeIssue (a synced nav field) was cleared only locally, so the facilitator's own older "open" echo reconciled the worksheet back open ("Back / keep-open needs a second click", same stale-echo bug as Mark Solved)
       $("#ids-back").onclick=back; $("#ids-keep").onclick=back;
       { const bs=$("#ids-solved"); if(bs) bs.onclick=()=>{
         const a=(meeting&&meeting.activeIssue)?mtgTeam().issues.find(x=>x&&x.id===meeting.activeIssue):null; if(!a) return;   // re-fetch LIVE at click time — a rebuild must not make this act on a stale, detached issue
