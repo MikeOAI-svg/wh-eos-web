@@ -262,6 +262,26 @@
   .vto-side-lbl{font-size:12px;font-weight:800;letter-spacing:2px;color:var(--label-fg);background:var(--label-bg);
     padding:9px 14px;border-radius:11px;margin:4px 0 12px;text-transform:uppercase;box-shadow:var(--shadow)}
   .vto-side-lbl.traction{background:var(--accent);margin-top:22px}
+  .vto-side-lbl.sub{background:var(--panel-2);color:var(--muted);box-shadow:none;border:1px dashed var(--border);font-size:11px;margin-top:4px}
+  /* SWOT — a shared 2×2 the leadership team each contribute to. */
+  .swot-card .swot-note{font-size:11px;font-weight:700;color:var(--muted)}
+  .swot-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+  @media (max-width:760px){ .swot-grid{grid-template-columns:1fr} }
+  .swot-q{border:1px solid var(--border);border-radius:12px;padding:11px 12px;background:var(--panel-2);border-top:4px solid var(--border)}
+  .swot-q.sw-s{border-top-color:#2e9e5b} .swot-q.sw-w{border-top-color:#d9a400}
+  .swot-q.sw-o{border-top-color:#2f7bd8} .swot-q.sw-t{border-top-color:#d85e16}
+  .swot-qh{display:flex;align-items:baseline;gap:8px;margin-bottom:7px}
+  .swot-qh span{font-size:13px;font-weight:800;letter-spacing:.3px;color:var(--text)}
+  .swot-qh small{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+  .swot-items{list-style:none;margin:0 0 9px;padding:0;display:flex;flex-direction:column;gap:5px}
+  .swot-items li{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.45}
+  .swot-items li.sw-empty{color:var(--muted);font-style:italic;font-size:12px}
+  .swot-items .sw-t{flex:1;min-width:0;overflow-wrap:anywhere}
+  .swot-items .sw-by{flex:none;font-size:10.5px;font-weight:800;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:1px 8px;white-space:nowrap}
+  .swot-items .sw-x{flex:none;border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:12px;line-height:1;padding:2px}
+  .swot-items .sw-x:hover{color:var(--accent)}
+  .swot-add{display:flex;gap:6px}
+  .swot-add .sw-in{flex:1;min-width:0;font:inherit;font-size:13px;padding:6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text)}
   /* Two-page V/TO grid, mirroring the paper form. VISION = left column of boxes beside the
      3-Year Picture; TRACTION = 1-Year / Rocks / Issues columns. Stacks to one column on phones. */
   .vto-page{display:grid;gap:14px;align-items:start;margin-bottom:12px}
@@ -4986,9 +5006,11 @@ function migrate(d){
   { const dv=defaultVTO();
     d.vto.coreFocus=Object.assign({},dv.coreFocus,d.vto.coreFocus||{});
     d.vto.marketing=Object.assign({},dv.marketing,d.vto.marketing||{});
-    ["threeYear","oneYear","quarterRocks"].forEach(k=>{ d.vto[k]=Object.assign({},dv[k],d.vto[k]||{}); });  // date, measurables + the list key
+    ["threeYear","oneYear","quarterRocks","hqPlan","txPlan","vaPlan"].forEach(k=>{ d.vto[k]=Object.assign({},dv[k],d.vto[k]||{}); });  // date, measurables + the list key
     if(d.vto.tenYear==null) d.vto.tenYear=dv.tenYear;
     ["coreValues","issues","collectiveGoals"].forEach(k=>{ if(!Array.isArray(d.vto[k])) d.vto[k]=dv[k]; });
+    // SWOT: ensure the object + its four lists exist (older saved states won't have them).
+    { const s=d.vto.swot=Object.assign({},dv.swot,d.vto.swot||{}); ["strengths","weaknesses","opportunities","threats"].forEach(q=>{ if(!Array.isArray(s[q])) s[q]=[]; }); }
   }
   // 3-Year Picture / 1-Year Plan / Quarterly Rocks items -> {text,done} so they can be checked off
   Object.keys(CHECK_SECS).forEach(k=>{
@@ -5303,7 +5325,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=256;
+const BUILD=257;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -7573,7 +7595,14 @@ function defaultVTO(){ return {
   oneYear:{ date:"12/31/26", measurables:"870 Intakes", goals:["Fully Staffed, Trained and Retained – Clinical Team to Match Bed Count","Optimize Income Opportunities","Operational Excellence Throughout WH Client's Journey","Financials Accurate + Timely for Leadership / Operational Insights","Shared Services Fully Integrated + Operational, Supporting without Interruption","WH Recognized as SME in the Veterans Access Act Integration for SUD + MH"] },
   quarterRocks:{ date:"06/30/26", measurables:"230 Intakes", rocks:["Aligned COO w/ Official Start Date","Clean and Accurate Financials","Marketing and Admissions Hitting Targets","Payer-Mix Stabilized (known and under positive control)","Virginia Property Offers Accepted","Individual Rocks also assigned per department"] },
   issues:["Turn Over / Retention / Hiring","Relias"],
-  collectiveGoals:["Personal Development Training = empowering the human spirit","Shared Services – stood up (HQ, Recording Studio, Merch, Training Center)","Clinical Rockstars – supported matching licensed beds","EOS – training, implementation, optimized operational excellence","Virginia – PHP / Sober Living Program stood up","Warriors Anonymous (book) outline to publishers","870+ Intakes = total RTC combined Texas and Virginia","Optimize Income = improve reimbursement rates, grants and private pay","Accurate Books – financial data provides insights for decisions","Rockstar Controller – accurate, fast, trustworthy and a team player","PHP Focus – administration leading","Recognized as SME – Support Veterans Access Act – D.C.","80% Occupancy = all programs","Detox +3 Days = best practice","ACA Rates under 10%","Staffing Matrix – operating according to census"]
+  collectiveGoals:["Personal Development Training = empowering the human spirit","Shared Services – stood up (HQ, Recording Studio, Merch, Training Center)","Clinical Rockstars – supported matching licensed beds","EOS – training, implementation, optimized operational excellence","Virginia – PHP / Sober Living Program stood up","Warriors Anonymous (book) outline to publishers","870+ Intakes = total RTC combined Texas and Virginia","Optimize Income = improve reimbursement rates, grants and private pay","Accurate Books – financial data provides insights for decisions","Rockstar Controller – accurate, fast, trustworthy and a team player","PHP Focus – administration leading","Recognized as SME – Support Veterans Access Act – D.C.","80% Occupancy = all programs","Detox +3 Days = best practice","ACA Rates under 10%","Staffing Matrix – operating according to census"],
+  // Per-facility 1-Year Plans — same shape as oneYear (date/measurables/goals + optional confidential rev/profit).
+  hqPlan:{ date:"12/31/26", measurables:"", goals:[] },
+  txPlan:{ date:"12/31/26", measurables:"", goals:[] },
+  vaPlan:{ date:"12/31/26", measurables:"", goals:[] },
+  // Leadership SWOT — each quadrant is a list of attributed entries {id,text,by,at}. Everyone on the C-Suite
+  // EOS team contributes; entries merge item-by-item so simultaneous contributors never clobber each other.
+  swot:{ strengths:[], weaknesses:[], opportunities:[], threats:[] }
 }; }
 function defaultAccountability(){ return { title:"Shared Services Accountability Chart", schema:3, seats:[
  {id:"vis",role:"Visionary",name:"Josh Lannon / Tom Spooner",parent:null,responsibilities:["Long-Term Vision & Strategy","Big Relationships \u2013 GOV, MIL, YPO, LEO, BIZ, etc.","Culture & Core Values Champions","Big Picture Thinking & Innovation","High-Level Problem Solving & External Influence","Sets overall Brand Direction & Messaging Strategy"]},
@@ -7625,7 +7654,7 @@ function defaultTools(){ return [
   howTo:"HOW IT WORKS\n• Schedule it like a meeting — recurring, protected, out of the office if possible.\n• No phone, no email, no agenda. Notebook only.\n• Prompts: What's the most important thing right now? What's the one issue nobody's naming? Am I in my box 1?\n\nHOW WE USE IT\n• Start with 60–90 minutes and protect it like a client commitment.\n• Most of the best Rocks and the honest issues come out of Clarity Breaks."}
 ]; }
 
-const VTO_TITLES={coreValues:"Core Values",coreFocus:"Core Focus",tenYear:"10-Year Target",marketing:"Marketing Strategy",threeYear:"3-Year Picture",oneYear:"1-Year Plan",quarterRocks:"Quarterly Rocks",issues:"Future Issues List",collectiveGoals:"Collective Company Goals"};
+const VTO_TITLES={coreValues:"Core Values",coreFocus:"Core Focus",tenYear:"10-Year Target",marketing:"Marketing Strategy",threeYear:"3-Year Picture",oneYear:"WH 1-Year Plan",quarterRocks:"WH Quarterly Rocks",issues:"WH Future Issues List",hqPlan:"HQ 1-Year Plan",txPlan:"Texas 1-Year Plan",vaPlan:"Virginia 1-Year Plan",collectiveGoals:"Collective Company Goals"};
 const arrToLines=a=>(a||[]).join("\n");
 const linesToArr=s=>s.split("\n").map(x=>x.trim()).filter(Boolean);
 let visionMode="vto";
@@ -7640,6 +7669,7 @@ function renderVision(){ const pv=$("#printVto"); if(pv) pv.style.display=(visio
 function printVtoHtml(){
   const v=data.vto||{};
   const cf=v.coreFocus||{}, mk=v.marketing||{}, ty=v.threeYear||{}, oy=v.oneYear||{}, qr=v.quarterRocks||{};
+  const hq=v.hqPlan||{}, tx=v.txPlan||{}, va=v.vaPlan||{};
   const list=a=>(a&&a.length)?'<ul>'+a.map(x=>`<li>${esc(itemText(x))}</li>`).join("")+'</ul>':'<div class="vto-kv">—</div>';
   const chk=a=>(a&&a.length)?'<ul class="p-chk">'+a.map(it=>`<li><span class="bx">${itemDone(it)?"☑":"☐"}</span>${esc(itemText(it))}${itemOwner(it)?`<span class="p-own">${esc(itemOwner(it))}</span>`:""}</li>`).join("")+'</ul>':'<div class="vto-kv">—</div>';
   const card=(t,inner)=>`<div class="vto-card"><h3>${t}</h3>${inner}</div>`;
@@ -7650,9 +7680,13 @@ function printVtoHtml(){
     ${card("10-Year Target™",`<div>${esc(v.tenYear)||"—"}</div>`)}
     ${card("Marketing Strategy",`<div class="vto-kv"><span>Target Market</span>${esc(mk.targetMarket)||"—"}</div><div class="vto-kv"><span>3 Uniques</span></div>${list(mk.uniques)}<div class="vto-kv"><span>Proven Process</span>${esc(mk.provenProcess)||"—"}</div><div class="vto-kv"><span>Guarantee</span>${esc(mk.guarantee)||"—"}</div>`)}
     ${card("3-Year Picture™",`<div class="vto-kv">Future Date: <b>${esc(ty.date)}</b> · Measurables: <b>${esc(ty.measurables)}</b></div>${pfin(ty)}${chk(ty.bullets)}`)}`;
-  const traction=`${card("1-Year Plan",`<div class="vto-kv">Future Date: <b>${esc(oy.date)}</b> · Measurables: <b>${esc(oy.measurables)}</b></div>${pfin(oy)}${chk(oy.goals)}`)}
-    ${card("Quarterly Rocks",`<div class="vto-kv">Future Date: <b>${esc(qr.date)}</b> · Measurables: <b>${esc(qr.measurables)}</b></div>${pfin(qr)}${chk(qr.rocks)}`)}
-    ${card("Future Issues List",list(v.issues))}`;
+  const planCard=(t,o,gk)=>card(t,`<div class="vto-kv">Future Date: <b>${esc(o.date)}</b> · Measurables: <b>${esc(o.measurables)}</b></div>${pfin(o)}${chk(o[gk])}`);
+  const traction=`${card("WH 1-Year Plan",`<div class="vto-kv">Future Date: <b>${esc(oy.date)}</b> · Measurables: <b>${esc(oy.measurables)}</b></div>${pfin(oy)}${chk(oy.goals)}`)}
+    ${card("WH Quarterly Rocks",`<div class="vto-kv">Future Date: <b>${esc(qr.date)}</b> · Measurables: <b>${esc(qr.measurables)}</b></div>${pfin(qr)}${chk(qr.rocks)}`)}
+    ${card("WH Future Issues List",list(v.issues))}
+    ${planCard("HQ 1-Year Plan",hq,"goals")}
+    ${planCard("Texas 1-Year Plan",tx,"goals")}
+    ${planCard("Virginia 1-Year Plan",va,"goals")}`;
   // Vision on its OWN page, Traction on a separate page (the classic 2-page EOS V/TO spread).
   return `<div class="vto-pp"><div class="p-vto-sec">VISION</div><div class="p-vto">${vision}</div></div>
     <div class="vto-pp vto-pp-break"><div class="p-vto-sec traction">TRACTION</div><div class="p-vto">${traction}</div>
@@ -8304,6 +8338,9 @@ const CHECK_SECS={
   threeYear:      {path:["threeYear","bullets"], label:"What does it look like?"},
   oneYear:        {path:["oneYear","goals"],     label:"Goals for the year"},
   quarterRocks:   {path:["quarterRocks","rocks"],label:"Company Rocks"},
+  hqPlan:         {path:["hqPlan","goals"],      label:"HQ goals for the year"},
+  txPlan:         {path:["txPlan","goals"],      label:"Texas goals for the year"},
+  vaPlan:         {path:["vaPlan","goals"],      label:"Virginia goals for the year"},
   collectiveGoals:{path:["collectiveGoals"],     label:"Collective Company Goals"}
 };
 function getVtoList(v,key){ const p=CHECK_SECS[key].path; return (p.length===2 ? (v[p[0]]||{})[p[1]] : v[p[0]]) || []; }
@@ -10270,13 +10307,23 @@ function renderVTO(){
    </div></div>
    <div class="vto-side-lbl traction">TRACTION</div>
    <div class="vto-page vto-traction">
-   ${vtoCard("oneYear","1-Year Plan",`
+   ${vtoCard("oneYear","WH 1-Year Plan",`
       <div class="vto-meta">Future Date: <b>${esc(v.oneYear.date)}</b> · Measurables: <b>${esc(v.oneYear.measurables)}</b></div>${fin(v.oneYear)}${checklist(v.oneYear.goals,"oneYear")}`)}
-   ${vtoCard("quarterRocks","Quarterly Rocks",`
+   ${vtoCard("quarterRocks","WH Quarterly Rocks",`
       <div class="vto-meta">Future Date: <b>${esc(v.quarterRocks.date)}</b> · Measurables: <b>${esc(v.quarterRocks.measurables)}</b></div>${fin(v.quarterRocks)}${checklist(v.quarterRocks.rocks,"quarterRocks")}`)}
-   ${vtoCard("issues","Future Issues List",list(v.issues))}
+   ${vtoCard("issues","WH Future Issues List",list(v.issues))}
+   </div>
+   <div class="vto-side-lbl sub">FACILITY 1-YEAR PLANS</div>
+   <div class="vto-page vto-traction">
+   ${vtoCard("hqPlan","HQ 1-Year Plan",`
+      <div class="vto-meta">Future Date: <b>${esc(v.hqPlan.date)}</b> · Measurables: <b>${esc(v.hqPlan.measurables)}</b></div>${fin(v.hqPlan)}${checklist(v.hqPlan.goals,"hqPlan")}`)}
+   ${vtoCard("txPlan","Texas 1-Year Plan",`
+      <div class="vto-meta">Future Date: <b>${esc(v.txPlan.date)}</b> · Measurables: <b>${esc(v.txPlan.measurables)}</b></div>${fin(v.txPlan)}${checklist(v.txPlan.goals,"txPlan")}`)}
+   ${vtoCard("vaPlan","Virginia 1-Year Plan",`
+      <div class="vto-meta">Future Date: <b>${esc(v.vaPlan.date)}</b> · Measurables: <b>${esc(v.vaPlan.measurables)}</b></div>${fin(v.vaPlan)}${checklist(v.vaPlan.goals,"vaPlan")}`)}
    </div>
    ${vtoCard("collectiveGoals","Collective Company Goals",checklist(v.collectiveGoals,"collectiveGoals"))}
+   ${canEditCompany()?swotCardHtml(v.swot):""}
    ${canSeeFinancials()?`<div class="vto-card rpm-card"><h3>🔒 RPM — Revenue · Profit · Measurables <button class="vto-editbtn" data-rpm-edit="1">Edit</button></h3>${rpmTableHtml()}</div>`:""}`;
   wrap.querySelectorAll("[data-vto-edit]").forEach(b=>b.onclick=()=>editVTO(b.dataset.vtoEdit));
   { const rb=wrap.querySelector("[data-rpm-edit]"); if(rb) rb.onclick=editRPM; }
@@ -10288,6 +10335,13 @@ function renderVTO(){
     mergeCompany(comp=>{ comp.vto=comp.vto||{}; setVtoList(comp.vto, sec, JSON.parse(JSON.stringify(arr))); });   // merge only this V/TO list so a concurrent sync can't revert the tick
     renderVTO();
   }; });
+  // SWOT — add (button or Enter in the field) + remove, each item-merged so concurrent contributors don't clobber.
+  if(canEditCompany()){
+    const addFrom=q=>{ const inp=wrap.querySelector(`[data-swot-in="${q}"]`); if(!inp) return; const t=inp.value; if(t.trim()) swotAdd(q,t); };
+    wrap.querySelectorAll("[data-swot-add]").forEach(b=>b.onclick=()=>addFrom(b.dataset.swotAdd));
+    wrap.querySelectorAll("[data-swot-in]").forEach(inp=>inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); addFrom(inp.dataset.swotIn); } });
+    wrap.querySelectorAll("[data-swot-del]").forEach(b=>b.onclick=()=>{ const v=b.dataset.swotDel, i=v.indexOf(":"); swotRemove(v.slice(0,i), v.slice(i+1)); });
+  }
 }
 /* RPM — confidential Revenue / Profit / Profit% / Measurables, this quarter + next-quarter prediction.
    Shared by the on-screen card and the print packet; gated by canSeeFinancials everywhere it appears. */
@@ -10363,6 +10417,46 @@ function wireItemRows(){
 function vtoCard(key,title,inner){
   const edit=canEditCompany()?`<button class="vto-editbtn" data-vto-edit="${key}">Edit</button>`:"";
   return `<div class="vto-card"><div class="vto-head"><h3>${title}</h3>${edit}</div>${inner}</div>`;
+}
+/* ===== Leadership SWOT =====
+   A shared 2×2 that the C-Suite EOS team each contribute to. Every entry is attributed to its author and
+   carries its own id, so adds/removes MERGE item-by-item onto the latest company doc — two leaders typing at
+   once never overwrite each other (same pattern as issues/headlines). Edit is gated to canEditCompany(). */
+const SWOT_QUADS=[
+  {k:"strengths",     label:"Strengths",     sub:"internal · helpful",  cls:"s"},
+  {k:"weaknesses",    label:"Weaknesses",    sub:"internal · harmful",  cls:"w"},
+  {k:"opportunities", label:"Opportunities", sub:"external · helpful",  cls:"o"},
+  {k:"threats",       label:"Threats",       sub:"external · harmful",  cls:"t"}
+];
+function swotList(sw,q){ return (sw && Array.isArray(sw[q]) ? sw[q] : []); }
+function swotHasContent(sw){ return SWOT_QUADS.some(d=>swotList(sw,d.k).length>0); }
+function firstNameOf(n){ return String(n||"").trim().split(/\s+/)[0]||""; }
+function swotCardHtml(sw){
+  sw=sw||{}; const canEd=canEditCompany();
+  const quad=d=>{ const items=swotList(sw,d.k);
+    const rows=items.length?items.map(it=>`<li><span class="sw-t">${esc(it.text)}</span><span class="sw-by">${esc(firstNameOf(it.by))}</span>${canEd?`<button class="sw-x" data-swot-del="${d.k}:${esc(it.id)}" title="Remove">✕</button>`:""}</li>`).join("")
+      : `<li class="sw-empty">No entries yet.</li>`;
+    return `<div class="swot-q sw-${d.cls}">
+      <div class="swot-qh"><span>${d.label}</span><small>${d.sub}</small></div>
+      <ul class="swot-items">${rows}</ul>
+      ${canEd?`<div class="swot-add"><input class="sw-in" data-swot-in="${d.k}" placeholder="Add a ${d.label.toLowerCase().replace(/s$/,"")}…" maxlength="240"><button class="btn ghost sm" data-swot-add="${d.k}">Add</button></div>`:""}
+    </div>`; };
+  return `<div class="vto-card swot-card"><div class="vto-head"><h3>SWOT Analysis</h3>${canEd?'<span class="swot-note">Everyone on the EOS team contributes · entries are attributed</span>':""}</div>
+    <div class="swot-grid">${SWOT_QUADS.map(quad).join("")}</div></div>`;
+}
+function swotAdd(quad, text){
+  if(!canEditCompany()) return; const t=(text||"").trim(); if(!t) return;
+  const entry={ id:uid(), text:t, by:(myName()||myEmail()||""), at:Date.now() };
+  data.vto.swot=data.vto.swot||{}; data.vto.swot[quad]=data.vto.swot[quad]||[]; data.vto.swot[quad].push(entry);
+  mergeCompany(comp=>{ comp.vto=comp.vto||{}; comp.vto.swot=comp.vto.swot||{}; comp.vto.swot[quad]=comp.vto.swot[quad]||[];
+    if(!comp.vto.swot[quad].some(x=>x&&x.id===entry.id)) comp.vto.swot[quad].push(entry); });   // merge my entry — never a blind full-SWOT overwrite
+  renderVTO();
+}
+function swotRemove(quad, id){
+  if(!canEditCompany()) return;
+  data.vto.swot=data.vto.swot||{}; data.vto.swot[quad]=(data.vto.swot[quad]||[]).filter(x=>x&&x.id!==id);
+  mergeCompany(comp=>{ comp.vto=comp.vto||{}; comp.vto.swot=comp.vto.swot||{}; comp.vto.swot[quad]=(comp.vto.swot[quad]||[]).filter(x=>x&&x.id!==id); });
+  renderVTO();
 }
 function editVTO(key){
   if(!canEditCompany()) return;
