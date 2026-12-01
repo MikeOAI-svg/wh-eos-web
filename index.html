@@ -8803,6 +8803,14 @@ function canManagePeople(){ return isAdmin() || iHavePerm("people"); }   // add 
 function isLeadership(){ if(isAdmin()) return true; const me=myName(); if(!me) return false;
   return ((data.accountability||{}).seats||[]).some(s=>s&&seatHasName(s,me)&&/visionary|integrator/i.test(String(s.role||""))); }
 const canEditCompany=()=>isLeadership();
+// SWOT (Vision page) is confidential to the C-Suite EOS Team: visible AND editable ONLY by that team's own
+// members (its leader + roster). Deliberately NOT admins and NOT Visionary/Integrator unless they actually sit
+// on the team — "hidden from everyone not on the C-Suite EOS team." Matched by team name so a rename still works;
+// if no such team exists (renamed away / removed) it falls back to leadership so the SWOT can't become orphaned.
+function swotTeam(){ return (data.teams||[]).find(t=>t && /c[-\s]?suite/i.test(String(t.name||""))) || null; }
+function canSeeSwot(){ const t=swotTeam(); if(!t) return isLeadership();
+  const me=myName(); if(!me) return false;
+  return sameName(t.leader,me) || teamRoster(t).some(n=>sameName(n,me)); }
 // Confidential V/TO financials (Revenue & Profit) — visible ONLY to whoever actually SITS in the Visionary,
 // Integrator, or Shared Services seat. Deliberately NOT tied to admin/leadership: HR and facility leaders were
 // made admins, and being an admin must NOT by itself unlock revenue. Everyone else sees the V/TO with Revenue
@@ -10361,7 +10369,7 @@ function renderVTO(){
       <div class="vto-meta">Future Date: <b>${esc(v.vaPlan.date)}</b> · Measurables: <b>${esc(v.vaPlan.measurables)}</b></div>${fin(v.vaPlan)}${checklist(v.vaPlan.goals,"vaPlan")}`)}
    </div>
    ${vtoCard("collectiveGoals","Collective Company Goals",checklist(v.collectiveGoals,"collectiveGoals"))}
-   ${canEditCompany()?swotCardHtml(v.swot):""}
+   ${canSeeSwot()?swotCardHtml(v.swot):""}
    ${canSeeFinancials()?`<div class="vto-card rpm-card"><h3>🔒 RPM — Revenue · Profit · Measurables <button class="vto-editbtn" data-rpm-edit="1">Edit</button></h3>${rpmTableHtml()}</div>`:""}`;
   wrap.querySelectorAll("[data-vto-edit]").forEach(b=>b.onclick=()=>editVTO(b.dataset.vtoEdit));
   { const rb=wrap.querySelector("[data-rpm-edit]"); if(rb) rb.onclick=editRPM; }
@@ -10374,7 +10382,7 @@ function renderVTO(){
     renderVTO();
   }; });
   // SWOT — add (button or Enter in the field) + remove, each item-merged so concurrent contributors don't clobber.
-  if(canEditCompany()){
+  if(canSeeSwot()){
     const addFrom=q=>{ const inp=wrap.querySelector(`[data-swot-in="${q}"]`); if(!inp) return; const t=inp.value; if(t.trim()) swotAdd(q,t); };
     wrap.querySelectorAll("[data-swot-add]").forEach(b=>b.onclick=()=>addFrom(b.dataset.swotAdd));
     wrap.querySelectorAll("[data-swot-in]").forEach(inp=>inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); addFrom(inp.dataset.swotIn); } });
@@ -10470,7 +10478,7 @@ function swotList(sw,q){ return (sw && Array.isArray(sw[q]) ? sw[q] : []); }
 function swotHasContent(sw){ return SWOT_QUADS.some(d=>swotList(sw,d.k).length>0); }
 function firstNameOf(n){ return String(n||"").trim().split(/\s+/)[0]||""; }
 function swotCardHtml(sw){
-  sw=sw||{}; const canEd=canEditCompany();
+  sw=sw||{}; const canEd=canSeeSwot();
   const quad=d=>{ const items=swotList(sw,d.k);
     const rows=items.length?items.map(it=>`<li><span class="sw-t">${esc(it.text)}</span><span class="sw-by">${esc(firstNameOf(it.by))}</span>${canEd?`<button class="sw-x" data-swot-del="${d.k}:${esc(it.id)}" title="Remove">✕</button>`:""}</li>`).join("")
       : `<li class="sw-empty">No entries yet.</li>`;
@@ -10483,7 +10491,7 @@ function swotCardHtml(sw){
     <div class="swot-grid">${SWOT_QUADS.map(quad).join("")}</div></div>`;
 }
 function swotAdd(quad, text){
-  if(!canEditCompany()) return; const t=(text||"").trim(); if(!t) return;
+  if(!canSeeSwot()) return; const t=(text||"").trim(); if(!t) return;
   const entry={ id:uid(), text:t, by:(myName()||myEmail()||""), at:Date.now() };
   data.vto.swot=data.vto.swot||{}; data.vto.swot[quad]=data.vto.swot[quad]||[]; data.vto.swot[quad].push(entry);
   mergeCompany(comp=>{ comp.vto=comp.vto||{}; comp.vto.swot=comp.vto.swot||{}; comp.vto.swot[quad]=comp.vto.swot[quad]||[];
@@ -10491,7 +10499,7 @@ function swotAdd(quad, text){
   renderVTO();
 }
 function swotRemove(quad, id){
-  if(!canEditCompany()) return;
+  if(!canSeeSwot()) return;
   data.vto.swot=data.vto.swot||{}; data.vto.swot[quad]=(data.vto.swot[quad]||[]).filter(x=>x&&x.id!==id);
   mergeCompany(comp=>{ comp.vto=comp.vto||{}; comp.vto.swot=comp.vto.swot||{}; comp.vto.swot[quad]=(comp.vto.swot[quad]||[]).filter(x=>x&&x.id!==id); });
   renderVTO();
