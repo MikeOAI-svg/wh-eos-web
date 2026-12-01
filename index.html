@@ -11641,10 +11641,14 @@ function pulseLastLine(m){
 }
 function pulseChip(txt,accent){ return `<span style="display:inline-block;padding:1px 9px;border-radius:999px;border:1px solid var(--border);background:var(--bg);color:${accent?"var(--accent)":"var(--muted)"};font-size:11.5px;font-weight:700;letter-spacing:.2px">${esc(txt)}</span>`; }
 function pulseCard(m){
-  const st=pulseStatus(m), canCo=canEditCompany();
+  // Non-team meetings (Morning briefings, Mastermind) aren't in-app L10s — nothing stamps a start or rating,
+  // so they're just LISTED with their time. The live start-on-time status belongs only to real team L10s.
+  const st = m.kind==="team" ? pulseStatus(m) : {cls:"none",label:""};
+  const canCo=canEditCompany();
   const canEd = m.kind==="team" ? canEditTeam(m.team) : canCo;
   const when = (m.cadence==="daily"?"Daily":(m.cadence==="biweekly"?"Every other "+(DOW_FULL[m.day]||"—"):(DOW_FULL[m.day]||"—")))
-             + " · " + pulseFmtTime(m.time) + " " + esc(m.tz) + " · " + m.durMin + "m";
+             + " · " + pulseFmtTime(m.time) + " " + esc(m.tz)
+             + (m.kind==="team" ? " · " + m.durMin + "m" : "");
   const pill = st.label?`<span class="pill ${pulsePillClass(st.cls)}"${st.cls==="live"?' style="animation:pulseBlink 1.4s ease-in-out infinite"':""}>${esc(st.label)}</span>`:"";
   const metaBits=[pulseChip(pulseFacName(m.facSeat)), m.rated?pulseChip("Rated",true):"", m.facilitator?`<span style="color:var(--muted);font-size:12px">${esc(m.facilitator)}</span>`:""].filter(Boolean).join(" ");
   const last = pulseLastLine(m);
@@ -11800,8 +11804,8 @@ function pulseSeedStandard(){
   if(!canEditCompany()) return;
   if(!confirm("Add the standard Warriors Heart meetings — Morning Briefings (Texas 0900 CT, Virginia 0800 ET) and the WH-Wide Mastermind (every other Friday, 1030 CT) — to the Pulse? You can edit or remove them afterward.")) return;
   const list=data.pulseExtra||[], have=n=>list.some(x=>x&&sameName(x.name,n)), add=[];
-  if(!have("Morning Briefing — Texas")) add.push({id:uid(),name:"Morning Briefing — Texas",facility:"",cadence:"daily",day:null,time:"09:00",tz:"CT",durMin:25,rated:false,facilitator:"",note:"Daily, 7 days/wk when >2 on shift",active:true});
-  if(!have("Morning Briefing — Virginia")) add.push({id:uid(),name:"Morning Briefing — Virginia",facility:"",cadence:"daily",day:null,time:"08:00",tz:"ET",durMin:25,rated:false,facilitator:"",note:"Daily, 7 days/wk when >2 on shift",active:true});
+  if(!have("Morning Briefing — Texas")) add.push({id:uid(),name:"Morning Briefing — Texas",facility:"",cadence:"daily",day:null,time:"09:00",tz:"CT",durMin:25,rated:false,facilitator:"",note:"",active:true});
+  if(!have("Morning Briefing — Virginia")) add.push({id:uid(),name:"Morning Briefing — Virginia",facility:"",cadence:"daily",day:null,time:"08:00",tz:"ET",durMin:25,rated:false,facilitator:"",note:"",active:true});
   if(!have("WH-Wide Mastermind")) add.push({id:uid(),name:"WH-Wide Mastermind",facility:"",cadence:"biweekly",day:5,time:"10:30",tz:"CT",durMin:60,rated:true,facilitator:"",note:"Every other Friday · VTC · Professional Development",active:true});
   if(!add.length){ setSync("Standard meetings already on the Pulse"); return; }
   data.pulseExtra=list.concat(add);
