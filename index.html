@@ -751,6 +751,16 @@
   .empty{text-align:center;color:var(--muted);padding:44px 20px;font-size:14px;line-height:1.6}
   .empty .emoji{font-size:42px;display:block;margin-bottom:12px;opacity:.9}
   .hint{font-size:12px;color:var(--muted);line-height:1.5;margin:4px 2px 0}
+  /* Meeting Pulse */
+  @keyframes pulseBlink{0%,100%{opacity:1}50%{opacity:.45}}
+  .pulse-h{font-size:15px;font-weight:800;letter-spacing:.2px}
+  .pulse-day{font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:var(--accent);margin:0 2px 8px;padding-bottom:4px;border-bottom:1px solid var(--border)}
+  .pulse-lbl{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:0 0 4px}
+  .pulse-in{width:100%;box-sizing:border-box;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:10px;padding:9px 11px;font-family:inherit;font-size:14px}
+  .pulse-ck{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--text);margin:8px 0;cursor:pointer}
+  .pulse-ck input{width:17px;height:17px;flex-shrink:0}
+  .pulse-std summary{cursor:pointer;font-weight:700;font-size:13.5px;color:var(--accent);padding:6px 2px}
+  .pulse-std{border-top:1px solid var(--border);padding-top:8px}
 
   /* ---------- mobile nav: slide-in drawer ----------
      Too many tabs (11–15) to fit a bottom bar without shrinking to unreadable slivers,
@@ -2048,6 +2058,11 @@
       <div id="toolsWrap"></div>
     </section>
 
+    <!-- ============ MEETING PULSE ============ -->
+    <section class="view" id="view-pulse">
+      <div id="pulseWrap"></div>
+    </section>
+
     <!-- ============ SETUP ============ -->
     <section class="view" id="view-setup">
       <div id="setupWrap"></div>
@@ -2108,6 +2123,7 @@
     <button data-view="rocks"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/><path d="M12 1.8v4.2M12 18v4.2M1.8 12h4.2M18 12h4.2"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg></span>Rocks</button>
     <button data-view="scorecard"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5h17"/><path d="M7 20.5v-5.2M12 20.5v-9.4M17 20.5v-13.6"/></svg></span>Scorecard</button>
     <button data-view="l10"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13.6" r="7.9"/><path d="M12 9.4v4.2l2.6 2"/><path d="M9.2 2.2h5.6M12 2.2v3.5"/><path d="M18.8 6.4l1.6-1.6"/></svg></span>L10</button>
+    <button data-view="pulse"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12h4l2-6 4 13 2.5-7h6.5"/></svg></span>Meeting Pulse</button>
     <button data-view="huddle" id="navHuddle" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 15.5a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/><path d="M15.5 13.5a3.3 3.3 0 1 0 0-6.6"/><path d="M1.8 21c0-2.9 2.6-5 5.7-5s5.7 2.1 5.7 5"/><path d="M16 16.4c2.7.2 4.7 2.1 4.7 4.6"/></svg></span>Huddle</button>
     <button data-view="sales" id="navSales" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="3.2" width="17.6" height="17.6" rx="2.2"/><path d="M3.2 9h17.6M3.2 14.6h17.6M9 3.2v17.6"/></svg></span>Sales Card</button>
     <button data-view="planning" id="navPlanning" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4.6" width="17.6" height="16" rx="2.2"/><path d="M3.2 9.2h17.6M8 2.4v4M16 2.4v4"/><path d="M7.4 13.2l1.6 1.6 3-3.2"/></svg></span>Planning</button>
@@ -4951,6 +4967,9 @@ function migrateTeam(t){
   if(t.facility===undefined) t.facility="";           // (legacy) function-seat id — superseded by chart-driven teams
   if(t.seatId===undefined) t.seatId="";               // the Accountability-Chart seat this team's L10 belongs to
   if(t.liveMeeting===undefined) t.liveMeeting=null;   // the in-progress L10 the whole team follows
+  // schedule = this team's STANDING L10 slot (Meeting Pulse). day:0-6 (Sun-Sat) or null; time "HH:MM" 24h in `tz`.
+  if(!t.schedule || typeof t.schedule!=="object" || Array.isArray(t.schedule)) t.schedule={day:null,time:"",tz:"CT",durMin:90,rated:true,active:false};
+  else { const s=t.schedule; if(s.tz===undefined) s.tz="CT"; if(s.durMin===undefined) s.durMin=90; if(s.rated===undefined) s.rated=true; if(s.active===undefined) s.active=false; if(s.day===undefined) s.day=null; if(s.time===undefined) s.time=""; }
   // measurables: op+number goal -> free-text goal; scalar weekly value -> {v,s}
   t.measurables.forEach(m=>{
     if(m.op!==undefined){ m.goal=((m.op||"")+(m.goal!=null?m.goal:"")).toString().trim(); delete m.op; }
@@ -4976,6 +4995,7 @@ function migrate(d){
   if(!d.teams.length) d.teams=[newTeam("Leadership Team", true)];
   d.teams.forEach(migrateTeam);
   if(!Array.isArray(d.people)) d.people=[];
+  if(!Array.isArray(d.pulseExtra)) d.pulseExtra=[];   // non-team standing meetings for the Meeting Pulse (Morning briefings, Mastermind, etc.)
   if(!d.hireDates || typeof d.hireDates!=="object" || Array.isArray(d.hireDates)) d.hireDates={};   // name-keyed hire dates (company-level, visible to facility leaders + HR) — drives the Branch Evals roster
   if(!d.evalDone || typeof d.evalDone!=="object" || Array.isArray(d.evalDone)) d.evalDone={};   // name-keyed: the hire-anniversary date whose review was marked done (company-level) — so the roster KNOWS a cycle was completed
   if(!d.recruiting || typeof d.recruiting!=="object" || Array.isArray(d.recruiting)) d.recruiting={reqs:[]};   // recruiting requisitions (open seats); candidates live in their own confidential collection
@@ -5325,7 +5345,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=257;
+const BUILD=258;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6012,6 +6032,21 @@ function boardSig(d){
   parts.push("C|"+JSON.stringify(companyOf(d)));   // chart (my reports), pa (ratings), QC schedules
   return parts.join("\n");
 }
+// MEETING-PULSE blink guard signature (build 258). The Pulse board spans EVERY team (its schedule slot, whether
+// an L10 is live right now, and the last filed meeting's start-time + rating) plus the company doc (pulseExtra,
+// and the chart that names facilities). Almost every incoming write touches none of that, so without a guard the
+// whole board would rebuild on any team's live-L10 churn. Signs exactly what the board shows; identical ⇒ skip.
+function pulseSig(d){
+  const parts=[];
+  ((d&&d.teams)||[]).forEach(t=>{ if(!t||!t.id) return;
+    const ms=(t.meetings||[]), last=ms.length?ms[ms.length-1]:null, lm=t.liveMeeting;
+    parts.push([t.id,t.name||"",t.seatId||t.facility||"",JSON.stringify(t.schedule||null),
+      lm?("L"+(lm.startedAt||0)+(lm.phase||"")):"0",
+      last?((last.startedAt||last.id||"")+"/"+(last.avg||0)+"/"+(last.date||"")):"0"].join("~"));
+  });
+  parts.push("C|"+JSON.stringify(companyOf(d)));   // pulseExtra + chart (facility names)
+  return parts.join("\n");
+}
 // PEOPLE / QUARTERLY-CONVERSATION blink guard signature (build 254). The People tab renders from the company
 // doc (pa = ratings/QC/notes, chart = reports) — but the open worksheet ALSO shows the person's Rocks &
 // measurables pulled from team docs, so it isn't company-only. Without a guard, every unrelated team write (any
@@ -6102,9 +6137,12 @@ function adoptMulti(){
   // what stops an unrelated team write from snapping the open "Observable behaviors" panel shut mid-conversation.
   const peopleUnaffected = _multiBooted && currentView==="people" && !sameAsScreen
      && peopleSig(nextData)===peopleSig(data);
+  // MEETING-PULSE blink guard (build 258): skip the rebuild when nothing on the Pulse board changed.
+  const pulseUnaffected = _multiBooted && currentView==="pulse" && !sameAsScreen
+     && pulseSig(nextData)===pulseSig(data);
   data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt;   // local data now reflects the received team + company versions
   const recovered = reMergeMeetingTodos(pend); if(recovered) saveL10(true);   // a To-Do you just added survived the per-team refresh
-  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected) && !recovered)){
+  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected) && !recovered)){
     // Preserve the caret: if the cursor is in a note/IDS box, put it back after the rebuild so a teammate's
     // edit elsewhere never yanks you out of what you're typing.
     const act=document.activeElement, fk=(act&&act.getAttribute)?act.getAttribute("data-lock"):null;
@@ -11538,6 +11576,239 @@ function editProven(){
   };
 }
 
+/* ================= MEETING PULSE =================
+   One board showing EVERY standing meeting across Warriors Heart — each team's weekly L10 plus the
+   non-team meetings (Morning briefings, Mastermind). It reads the L10 engine the team already runs:
+   whether a meeting is live right now, and the last one's actual start time vs. its scheduled time, so
+   "did we start on time?" is visible company-wide (the standard the WH Meeting Pulse doc makes non-negotiable).
+   Everyone can view; a team's leader edits that team's slot; leadership manages the non-team meetings. */
+const PULSE_IANA={CT:"America/Chicago",ET:"America/New_York",MT:"America/Denver",PT:"America/Los_Angeles"};
+const PULSE_WD={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};
+const DOW_FULL=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const DOW_SH=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const PULSE_TZS=["CT","ET","MT","PT"];
+function pulseHhmm(s){ const m=/^(\d{1,2}):(\d{2})$/.exec(String(s||"").trim()); if(!m) return null; const h=+m[1],mn=+m[2]; if(h>23||mn>59) return null; return h*60+mn; }
+function pulseFmtTime(s){ const n=pulseHhmm(s); if(n==null) return esc(s||""); let h=Math.floor(n/60),mn=n%60; const ap=h<12?"AM":"PM",h12=h%12||12; return h12+":"+String(mn).padStart(2,"0")+" "+ap; }
+function pulseDur(mins){ mins=Math.round(mins); if(mins>=60){ const h=Math.floor(mins/60),mm=mins%60; return h+"h"+(mm?" "+mm+"m":""); } return mins+"m"; }
+function pulseTzWall(ms,tz){
+  try{ const z=PULSE_IANA[tz]||"America/Chicago";
+    const p=new Intl.DateTimeFormat('en-US',{timeZone:z,weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date(ms));
+    const o={}; p.forEach(x=>o[x.type]=x.value);
+    let h=parseInt(o.hour,10); if(!isFinite(h)) h=0; h=h%24;
+    return {dow:(o.weekday in PULSE_WD)?PULSE_WD[o.weekday]:new Date(ms).getDay(), mins:h*60+(parseInt(o.minute,10)||0)};
+  }catch(e){ const d=new Date(ms); return {dow:d.getDay(), mins:d.getHours()*60+d.getMinutes()}; }
+}
+function pulseTzNow(tz){ return pulseTzWall(Date.now(),tz); }
+function pulseFacName(id){ if(!id) return "Company-wide"; const s=acSeatById(id); return (s&&s.role)||String(id); }
+// Normalize team L10 slots + non-team meetings into one list the board renders. Teams the viewer can't see are hidden.
+function pulseList(){
+  const out=[];
+  (data.teams||[]).forEach(t=>{ if(!t||!t.id||!canSeeTeam(t)) return; const s=t.schedule||{};
+    out.push({kind:"team",team:t,id:t.id,name:t.name||"Team",facSeat:facilityOfTeam(t),
+      day:(s.day==null?null:+s.day),time:s.time||"",tz:s.tz||"CT",durMin:+s.durMin||90,rated:s.rated!==false,
+      cadence:"weekly",active:s.active!==false&&s.day!=null&&pulseHhmm(s.time)!=null,facilitator:t.leader||""}); });
+  (data.pulseExtra||[]).forEach(e=>{ if(!e||!e.id) return;
+    out.push({kind:"extra",id:e.id,name:e.name||"Meeting",facSeat:e.facility||"",
+      day:(e.day==null?null:+e.day),time:e.time||"",tz:e.tz||"CT",durMin:+e.durMin||30,rated:!!e.rated,
+      cadence:e.cadence||"weekly",active:e.active!==false,facilitator:e.facilitator||"",note:e.note||""}); });
+  return out;
+}
+function pulseScheduled(m){ return m.active!==false && pulseHhmm(m.time)!=null && (m.cadence==="daily" || m.day!=null); }
+function pulseRanToday(team){ if(!team) return false; const iso=todayIso(); return (team.meetings||[]).some(r=>r&&r.date===iso); }
+function pulseLive(m){ if(m.kind!=="team"||!m.team) return false; const lm=m.team.liveMeeting; return !!(lm&&(lm.startedAt||lm.phase==="live"||lm.phase==="open")); }
+function pulseStatus(m){
+  if(pulseLive(m)) return {cls:"live",label:"● Live now"};
+  const tz=m.tz||"CT", sched=pulseHhmm(m.time);
+  if(sched==null || (m.cadence!=="daily" && m.day==null)) return {cls:"none",label:""};
+  const now=pulseTzNow(tz), isToday=(m.cadence==="daily")||now.dow===m.day;
+  if(!isToday) return {cls:"sched",label:"Next "+DOW_SH[m.day]+" · "+pulseFmtTime(m.time)+" "+tz};
+  if(m.kind==="team" && pulseRanToday(m.team)) return {cls:"done",label:"✓ Ran today"};
+  const delta=sched-now.mins;
+  if(delta>120) return {cls:"sched",label:"Today · "+pulseFmtTime(m.time)+" "+tz};
+  if(delta>0) return {cls:"soon",label:"Starts in "+pulseDur(delta)};
+  if(delta>=-10) return {cls:"now",label:"Starting now"};
+  return {cls:"late",label:"Not started · "+pulseDur(-delta)+" past"};
+}
+function pulsePillClass(cls){ return cls==="late"?"red":(cls==="soon"?"amber":((cls==="live"||cls==="now"||cls==="done")?"green":"")); }
+// Last filed L10: did it start on time vs. the scheduled slot, and what did it rate?
+function pulseLastLine(m){
+  if(m.kind!=="team"||!m.team) return "";
+  const ms=(m.team.meetings||[]); if(!ms.length) return "No L10 filed yet";
+  const r=ms[ms.length-1]; const sched=pulseHhmm(m.time); let late="";
+  if(sched!=null && r.startedAt){ const w=pulseTzWall(r.startedAt,m.tz||"CT"); const diff=w.mins-sched;
+    late = (diff<=1&&diff>=-5) ? "on time" : (diff>0 ? pulseDur(diff)+" late" : pulseDur(-diff)+" early"); }
+  return "Last "+fmtLong(r.date)+(late?" · started "+late:"")+(r.avg?" · rated "+r.avg+"/10":"");
+}
+function pulseChip(txt,accent){ return `<span style="display:inline-block;padding:1px 9px;border-radius:999px;border:1px solid var(--border);background:var(--bg);color:${accent?"var(--accent)":"var(--muted)"};font-size:11.5px;font-weight:700;letter-spacing:.2px">${esc(txt)}</span>`; }
+function pulseCard(m){
+  const st=pulseStatus(m), canCo=canEditCompany();
+  const canEd = m.kind==="team" ? canEditTeam(m.team) : canCo;
+  const when = (m.cadence==="daily"?"Daily":(m.cadence==="biweekly"?"Every other "+(DOW_FULL[m.day]||"—"):(DOW_FULL[m.day]||"—")))
+             + " · " + pulseFmtTime(m.time) + " " + esc(m.tz) + " · " + m.durMin + "m";
+  const pill = st.label?`<span class="pill ${pulsePillClass(st.cls)}"${st.cls==="live"?' style="animation:pulseBlink 1.4s ease-in-out infinite"':""}>${esc(st.label)}</span>`:"";
+  const metaBits=[pulseChip(pulseFacName(m.facSeat)), m.rated?pulseChip("Rated",true):"", m.facilitator?`<span style="color:var(--muted);font-size:12px">${esc(m.facilitator)}</span>`:""].filter(Boolean).join(" ");
+  const last = pulseLastLine(m);
+  const actions=[
+    m.kind==="team"?`<button class="btn ghost sm" data-open-l10="${esc(m.id)}">Open L10 ›</button>`:"",
+    canEd?`<button class="btn ghost sm" data-edit-${m.kind}="${esc(m.id)}">✎</button>`:""
+  ].filter(Boolean).join(" ");
+  return `<div style="border:1px solid var(--border);border-radius:12px;background:var(--card);padding:11px 13px;display:flex;flex-direction:column;gap:7px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div style="min-width:0">
+        <div style="font-weight:800;font-size:15px;line-height:1.2">${esc(m.name)}</div>
+        <div style="color:var(--muted);font-size:12.5px;margin-top:2px">${when}</div>
+      </div>
+      <div style="flex-shrink:0;text-align:right">${pill}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">${metaBits}</div>
+    ${last?`<div style="color:var(--muted);font-size:12px;border-top:1px dashed var(--border);padding-top:6px">${esc(last)}</div>`:""}
+    ${m.note?`<div style="color:var(--muted);font-size:12px">${esc(m.note)}</div>`:""}
+    ${actions?`<div style="display:flex;gap:6px;justify-content:flex-end">${actions}</div>`:""}
+  </div>`;
+}
+function renderPulse(){
+  const wrap=$("#pulseWrap"); if(!wrap) return;
+  const all=pulseList(), canCo=canEditCompany();
+  const scheduled=all.filter(pulseScheduled);
+  const unsched=all.filter(m=>m.kind==="team" && !pulseScheduled(m) && canEditTeam(m.team));
+  const byTime=(a,b)=>(pulseHhmm(a.time)||0)-(pulseHhmm(b.time)||0);
+  // TODAY (in each meeting's own timezone)
+  const todays=scheduled.filter(m=>{ if(m.cadence==="daily") return true; return pulseTzNow(m.tz||"CT").dow===m.day; }).sort(byTime);
+  const todaySec = `<div style="margin:2px 2px 8px"><div class="pulse-h">Today — ${esc(DOW_FULL[new Date().getDay()])}</div></div>`
+    + (todays.length?`<div style="display:flex;flex-direction:column;gap:10px;margin-bottom:22px">${todays.map(pulseCard).join("")}</div>`
+       :`<div class="empty" style="margin-bottom:22px"><span class="emoji">🗓️</span>No standing meetings scheduled for today.</div>`);
+  // THIS WEEK (Mon→Sun), weekly + biweekly grouped by day; daily meetings in their own "Every day" group
+  const daily=scheduled.filter(m=>m.cadence==="daily").sort(byTime);
+  let weekSec=`<div class="pulse-h" style="margin:2px 2px 8px">The week</div>`;
+  if(daily.length){ weekSec+=`<div class="pulse-day">Every day</div><div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">${daily.map(pulseCard).join("")}</div>`; }
+  [1,2,3,4,5,6,0].forEach(dow=>{
+    const inDay=scheduled.filter(m=>m.cadence!=="daily" && m.day===dow).sort(byTime);
+    if(!inDay.length) return;
+    weekSec+=`<div class="pulse-day">${esc(DOW_FULL[dow])}</div><div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">${inDay.map(pulseCard).join("")}</div>`;
+  });
+  if(!daily.length && ![1,2,3,4,5,6,0].some(dow=>scheduled.some(m=>m.cadence!=="daily"&&m.day===dow)))
+    weekSec+=`<div class="empty"><span class="emoji">📋</span>No meetings on the Pulse yet.${canCo?" Add one below, or seed the standard Warriors Heart meetings.":""}</div>`;
+  // Unscheduled teams (their leader hasn't set a time) — only shown to people who can set them
+  const unschedSec = unsched.length?`<div class="pulse-h" style="margin:22px 2px 8px">Needs a time</div>
+    <div class="hint" style="margin:0 2px 8px">These teams run an L10 but don't have a standing slot on the Pulse yet.</div>
+    <div style="display:flex;flex-direction:column;gap:8px">${unsched.map(m=>`<div style="border:1px dashed var(--border);border-radius:10px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <div><b>${esc(m.name)}</b> <span style="color:var(--muted);font-size:12px">· ${esc(pulseFacName(m.facSeat))}</span></div>
+      <button class="btn sm" data-set-team="${esc(m.id)}">Set time</button></div>`).join("")}</div>`:"";
+  // Leadership controls
+  const controls = canCo?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 2px 18px">
+      <button class="btn sm" id="pulse-add">＋ Add a meeting</button>
+      <button class="btn ghost sm" id="pulse-seed">Seed standard WH meetings</button></div>`:"";
+  // Standards reference (from the WH Meeting Pulse, Aug 2026)
+  const standards = `<details class="pulse-std" style="margin-top:24px"><summary>Meeting standards — the Warriors Heart Pulse</summary>
+    <div style="padding:10px 2px 2px;color:var(--text);font-size:13.5px;line-height:1.55">
+      <p style="margin:0 0 10px"><b>Not negotiable:</b> weekly L10s run every week, same day, same time, same agenda. Only a major holiday or a campus-wide closure cancels one. If the owner is out, the senior-most leader present facilitates; absent members still send scorecard numbers, Rock updates, headlines & issues.</p>
+      <p style="margin:0 0 10px"><b>Length:</b> Directors & above = 90 min · Managers & below = 60 min · Morning briefings 15–30 min · Mastermind up to 2 hrs.</p>
+      <p style="margin:0 0 10px"><b>Rate every L10 1–10.</b> A 10 = followed the agenda, solved real issues (IDS), everyone engaged, to-dos done, started & ended on time. Below an 8 — say why.</p>
+      <p style="margin:0 0 6px"><b>Rules of engagement:</b> start on time · everyone attends · no crosstalk · phones away · come prepared · rate at the end.</p>
+      <p style="margin:0;color:var(--muted);font-size:12px">Source: WH Meeting Pulse (Aug 2026).</p>
+    </div></details>`;
+  wrap.innerHTML = `<div class="hint" style="margin:0 2px 14px">Every standing meeting across Warriors Heart, and whether it's on track to start on time. ${canCo?"Add, edit or remove meetings below.":"Your team's leader sets your L10's time."}</div>`
+    + controls + todaySec + weekSec + unschedSec + standards;
+  // Wire
+  wrap.querySelectorAll("[data-open-l10]").forEach(b=>b.onclick=()=>{ setTeam(b.dataset.openL10); switchView("l10"); });
+  wrap.querySelectorAll("[data-edit-team]").forEach(b=>b.onclick=()=>editTeamSchedule(b.dataset.editTeam));
+  wrap.querySelectorAll("[data-set-team]").forEach(b=>b.onclick=()=>editTeamSchedule(b.dataset.setTeam));
+  wrap.querySelectorAll("[data-edit-extra]").forEach(b=>b.onclick=()=>editPulseExtra(b.dataset.editExtra));
+  { const b=$("#pulse-add"); if(b) b.onclick=()=>editPulseExtra(null); }
+  { const b=$("#pulse-seed"); if(b) b.onclick=pulseSeedStandard; }
+}
+// Live refresh so the "starts in / overdue" chips stay current without a manual reload (never while typing or in a sheet).
+setInterval(()=>{ if(currentView==="pulse" && !isBusy() && !(($("#modal")||{}).classList&&$("#modal").classList.contains("open"))) renderPulse(); }, 30000);
+function pulseDaySelect(id,val){ return `<select id="${id}" class="pulse-in"><option value=""${val==null?" selected":""}>— pick a day —</option>${[1,2,3,4,5,6,0].map(d=>`<option value="${d}"${val===d?" selected":""}>${DOW_FULL[d]}</option>`).join("")}</select>`; }
+function pulseTzSelect(id,val){ return `<select id="${id}" class="pulse-in">${PULSE_TZS.map(z=>`<option value="${z}"${(val||"CT")===z?" selected":""}>${z}</option>`).join("")}</select>`; }
+function editTeamSchedule(teamId){
+  const t=(data.teams||[]).find(x=>x&&x.id===teamId); if(!t) return;
+  if(!canEditTeam(t)){ setSync("Only this team's leader sets its meeting time"); return; }
+  const s=Object.assign({day:null,time:"",tz:"CT",durMin:90,rated:true,active:false}, t.schedule||{});
+  openSheet(`<h2>${esc(t.name)} · L10 schedule</h2>
+    <div class="hint" style="margin:-4px 0 12px">When does this team's Level 10 meeting run each week?</div>
+    <label class="pulse-lbl">Day</label>${pulseDaySelect("ps-day", s.day==null?null:+s.day)}
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <div style="flex:1"><label class="pulse-lbl">Time</label><input id="ps-time" type="time" class="pulse-in" value="${esc(s.time||"")}"></div>
+      <div style="width:84px"><label class="pulse-lbl">Zone</label>${pulseTzSelect("ps-tz",s.tz)}</div>
+      <div style="width:92px"><label class="pulse-lbl">Minutes</label><input id="ps-dur" type="number" min="5" step="5" class="pulse-in" value="${+s.durMin||90}"></div>
+    </div>
+    <label class="pulse-ck" style="margin-top:12px"><input type="checkbox" id="ps-rated" ${s.rated!==false?"checked":""}> This L10 is rated 1–10</label>
+    <label class="pulse-ck"><input type="checkbox" id="ps-active" ${s.active?"checked":""}> Show on the company Meeting Pulse</label>
+    <div class="sheet-actions" style="margin-top:16px">
+      <button class="btn ghost" id="ps-cancel">Cancel</button>
+      <button class="btn" id="ps-save">Save schedule</button>
+    </div>`);
+  $("#ps-cancel").onclick=closeSheet;
+  $("#ps-save").onclick=()=>{
+    const dayV=$("#ps-day").value, time=$("#ps-time").value||"", day=dayV===""?null:+dayV;
+    const active=$("#ps-active").checked;
+    if(active && (day==null || pulseHhmm(time)==null)){ alert("Pick a day and a time before showing this L10 on the Pulse."); return; }
+    t.schedule={ day, time, tz:$("#ps-tz").value||"CT", durMin:+$("#ps-dur").value||90, rated:$("#ps-rated").checked, active };
+    save(true); closeSheet(); renderPulse(); setSync("Meeting schedule saved");
+  };
+}
+function editPulseExtra(id){
+  if(!canEditCompany()){ setSync("Leadership manages company-wide meetings"); return; }
+  const list=data.pulseExtra||[], existing=id?list.find(x=>x&&x.id===id):null, isNew=!existing;
+  const r=Object.assign({id:uid(),name:"",facility:"",cadence:"weekly",day:null,time:"",tz:"CT",durMin:30,rated:false,facilitator:"",note:"",active:true}, existing||{});
+  const facOpts=`<option value=""${!r.facility?" selected":""}>Company-wide</option>`+acFunctionSeats().map(f=>`<option value="${esc(f.id)}"${r.facility===f.id?" selected":""}>${esc(f.role||"Facility")}</option>`).join("");
+  openSheet(`<h2>${isNew?"Add a meeting":"Edit meeting"}</h2>
+    <div class="hint" style="margin:-4px 0 12px">Non-team meetings on the Pulse — Morning briefings, Mastermind, standing company meetings.</div>
+    <label class="pulse-lbl">Name</label><input id="pe-name" class="pulse-in" value="${esc(r.name)}" placeholder="e.g. Morning Briefing — Texas">
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <div style="flex:1"><label class="pulse-lbl">Facility</label><select id="pe-fac" class="pulse-in">${facOpts}</select></div>
+      <div style="width:120px"><label class="pulse-lbl">Cadence</label><select id="pe-cad" class="pulse-in">
+        <option value="weekly"${r.cadence==="weekly"?" selected":""}>Weekly</option>
+        <option value="biweekly"${r.cadence==="biweekly"?" selected":""}>Every other wk</option>
+        <option value="daily"${r.cadence==="daily"?" selected":""}>Daily</option></select></div>
+    </div>
+    <div id="pe-dayrow" style="margin-top:10px${r.cadence==="daily"?";display:none":""}"><label class="pulse-lbl">Day</label>${pulseDaySelect("pe-day",r.day==null?null:+r.day)}</div>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <div style="flex:1"><label class="pulse-lbl">Time</label><input id="pe-time" type="time" class="pulse-in" value="${esc(r.time||"")}"></div>
+      <div style="width:84px"><label class="pulse-lbl">Zone</label>${pulseTzSelect("pe-tz",r.tz)}</div>
+      <div style="width:92px"><label class="pulse-lbl">Minutes</label><input id="pe-dur" type="number" min="5" step="5" class="pulse-in" value="${+r.durMin||30}"></div>
+    </div>
+    <label class="pulse-lbl" style="margin-top:10px">Facilitator <span style="font-weight:600;color:var(--muted)">(optional)</span></label><input id="pe-fcl" class="pulse-in" value="${esc(r.facilitator)}" placeholder="Who runs it">
+    <label class="pulse-lbl" style="margin-top:10px">Note <span style="font-weight:600;color:var(--muted)">(optional)</span></label><input id="pe-note" class="pulse-in" value="${esc(r.note)}" placeholder="e.g. VTC · all staff">
+    <label class="pulse-ck" style="margin-top:12px"><input type="checkbox" id="pe-rated" ${r.rated?"checked":""}> Rated 1–10</label>
+    <label class="pulse-ck"><input type="checkbox" id="pe-active" ${r.active!==false?"checked":""}> Show on the Meeting Pulse</label>
+    <div class="sheet-actions" style="margin-top:16px">
+      ${isNew?"":`<button class="btn danger" id="pe-del">Delete</button>`}
+      <button class="btn ghost" id="pe-cancel">Cancel</button>
+      <button class="btn" id="pe-save">Save</button>
+    </div>`);
+  { const cad=$("#pe-cad"); cad.onchange=()=>{ $("#pe-dayrow").style.display=(cad.value==="daily")?"none":""; }; }
+  $("#pe-cancel").onclick=closeSheet;
+  { const d=$("#pe-del"); if(d) d.onclick=()=>{ if(!confirm(`Remove "${r.name||"this meeting"}" from the Meeting Pulse?`)) return;
+      data.pulseExtra=(data.pulseExtra||[]).filter(x=>x&&x.id!==r.id);
+      mergeCompany(comp=>{ comp.pulseExtra=(comp.pulseExtra||[]).filter(x=>x&&x.id!==r.id); });
+      closeSheet(); renderPulse(); setSync("Meeting removed"); }; }
+  $("#pe-save").onclick=()=>{
+    const cad=$("#pe-cad").value, dayV=(cad==="daily")?"":$("#pe-day").value;
+    const rec={ id:r.id, name:($("#pe-name").value||"").trim()||"Meeting", facility:$("#pe-fac").value||"",
+      cadence:cad, day:(dayV===""?null:+dayV), time:$("#pe-time").value||"", tz:$("#pe-tz").value||"CT",
+      durMin:+$("#pe-dur").value||30, rated:$("#pe-rated").checked, facilitator:($("#pe-fcl").value||"").trim(),
+      note:($("#pe-note").value||"").trim(), active:$("#pe-active").checked };
+    const cur=data.pulseExtra||[]; const i=cur.findIndex(x=>x&&x.id===rec.id);
+    data.pulseExtra = i>=0 ? cur.map(x=>x&&x.id===rec.id?rec:x) : cur.concat([rec]);
+    mergeCompany(comp=>{ comp.pulseExtra=comp.pulseExtra||[]; const j=comp.pulseExtra.findIndex(x=>x&&x.id===rec.id); if(j>=0) comp.pulseExtra[j]=rec; else comp.pulseExtra.push(rec); });
+    closeSheet(); renderPulse(); setSync("Meeting saved");
+  };
+}
+function pulseSeedStandard(){
+  if(!canEditCompany()) return;
+  if(!confirm("Add the standard Warriors Heart meetings — Morning Briefings (Texas 0900 CT, Virginia 0800 ET) and the WH-Wide Mastermind (every other Friday, 1030 CT) — to the Pulse? You can edit or remove them afterward.")) return;
+  const list=data.pulseExtra||[], have=n=>list.some(x=>x&&sameName(x.name,n)), add=[];
+  if(!have("Morning Briefing — Texas")) add.push({id:uid(),name:"Morning Briefing — Texas",facility:"",cadence:"daily",day:null,time:"09:00",tz:"CT",durMin:25,rated:false,facilitator:"",note:"Daily, 7 days/wk when >2 on shift",active:true});
+  if(!have("Morning Briefing — Virginia")) add.push({id:uid(),name:"Morning Briefing — Virginia",facility:"",cadence:"daily",day:null,time:"08:00",tz:"ET",durMin:25,rated:false,facilitator:"",note:"Daily, 7 days/wk when >2 on shift",active:true});
+  if(!have("WH-Wide Mastermind")) add.push({id:uid(),name:"WH-Wide Mastermind",facility:"",cadence:"biweekly",day:5,time:"10:30",tz:"CT",durMin:60,rated:true,facilitator:"",note:"Every other Friday · VTC · Professional Development",active:true});
+  if(!add.length){ setSync("Standard meetings already on the Pulse"); return; }
+  data.pulseExtra=list.concat(add);
+  mergeCompany(comp=>{ comp.pulseExtra=comp.pulseExtra||[]; add.forEach(rec=>{ if(!comp.pulseExtra.some(x=>x&&x.id===rec.id)) comp.pulseExtra.push(rec); }); });
+  renderPulse(); setSync("Standard meetings added");
+}
+
 /* ================= WH OPERATING SYSTEM TOOLS ================= */
 let toolOpen=null; // null = list view, otherwise the tool id being read
 let procOpen=null; // a department id => showing that department's core processes
@@ -14839,7 +15110,8 @@ const TITLES={scorecard:["Scorecard","13-week measurables"],rocks:["Rocks","Quar
   planning:["Planning","Quarterly & annual sessions"],
   evals:["Evaluations","Annual performance reviews"],
   recruiting:["Recruiting","Hiring pipeline & candidates"],
-  guide:["Guide","How to use your Operating System"]};
+  guide:["Guide","How to use your Operating System"],
+  pulse:["Meeting Pulse","Our company meeting rhythm"]};
 function refreshHeader(){ /* team name in sub of scorecard */ }
 // Top-right signed-in staff name (initials avatar + name). Runs from switchView, so it fills in as
 // soon as the person is placed (has a name in data.people) and on every nav/sync. Hidden before sign-in.
@@ -15179,6 +15451,7 @@ function switchView(v){
                           :(v==="recruiting")?"Confidential · HR & hiring managers"
                           :(v==="people")?"Core Values & GWC · "+qLabel(paQuarter||curQuarter())
                           :(v==="board")?(myName()?myName()+" · across all your teams":"across all your teams")  /* textContent — do NOT esc() */
+                          :(v==="pulse")?"Company-wide · every L10, on time"
                           :(v==="guide")?"How we use this to run the company"
                           :(v==="huddle")?((HUDDLE()||{}).name||"Huddle group")
                           :TEAM().name;
@@ -15203,6 +15476,7 @@ function switchView(v){
   if(v==="evals") renderEvals();
   if(v==="recruiting") renderRecruiting();
   if(v==="guide") renderGuide();
+  if(v==="pulse") renderPulse();
   if(v==="l10"||v==="huddle") startPresence(); else stopPresence();   // "who's here" bar — live on the L10 and Huddle views
   refreshNotes();
 }
