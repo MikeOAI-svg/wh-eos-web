@@ -11983,8 +11983,11 @@ function pulseCard(m){
   const pill = st.label?`<span class="pill ${pulsePillClass(st.cls)}"${st.cls==="live"?' style="animation:pulseBlink 1.4s ease-in-out infinite"':""}>${esc(st.label)}</span>`:"";
   const metaBits=[pulseChip(pulseFacName(m.facSeat)), m.rated?pulseChip("Rated",true):"", m.facilitator?`<span style="color:var(--muted);font-size:12px">${esc(m.facilitator)}</span>`:""].filter(Boolean).join(" ");
   const last = pulseLastLine(m);
+  // NOTE: no "Open L10 ›" jump-in button here. Pulse is a company-wide board, and a one-tap shortcut into other
+  // teams' (possibly live, PHI/Part 2-sensitive) meetings invites browsing — the same reason build 181 removed
+  // "tap to follow along" from live-meeting notifications. People reach their own L10 from the L10 tab; access is
+  // still governed by the team Lock (canSeeTeam). Only the schedule-edit control remains, gated to leaders.
   const actions=[
-    m.kind==="team"?`<button class="btn ghost sm" data-open-l10="${esc(m.id)}">Open L10 ›</button>`:"",
     canEd?`<button class="btn ghost sm" data-edit-${m.kind}="${esc(m.id)}">✎</button>`:""
   ].filter(Boolean).join(" ");
   return `<div style="border:1px solid var(--border);border-radius:12px;background:var(--card);padding:11px 13px;display:flex;flex-direction:column;gap:7px">
@@ -12044,8 +12047,7 @@ function renderPulse(){
     </div></details>`;
   wrap.innerHTML = `<div class="hint" style="margin:0 2px 14px">Every standing meeting across Warriors Heart, and whether it's on track to start on time. ${canCo?"Add, edit or remove meetings below.":"Your team's leader sets your L10's time."}</div>`
     + controls + todaySec + weekSec + unschedSec + standards;
-  // Wire
-  wrap.querySelectorAll("[data-open-l10]").forEach(b=>b.onclick=()=>{ setTeam(b.dataset.openL10); switchView("l10"); });
+  // Wire (no open-l10 jump-in — removed so Pulse can't be used to browse into other teams' meetings)
   wrap.querySelectorAll("[data-edit-team]").forEach(b=>b.onclick=()=>editTeamSchedule(b.dataset.editTeam));
   wrap.querySelectorAll("[data-set-team]").forEach(b=>b.onclick=()=>editTeamSchedule(b.dataset.setTeam));
   wrap.querySelectorAll("[data-edit-extra]").forEach(b=>b.onclick=()=>editPulseExtra(b.dataset.editExtra));
