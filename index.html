@@ -717,7 +717,7 @@
   .ai-summary{background:var(--accent-soft);border:1px solid var(--accent);border-radius:11px;padding:11px 14px;margin:8px 0;font-size:13px;line-height:1.55;color:var(--text)}
   .sc-ai-bar{margin:6px 2px 10px}
   .ids-lbl{display:block;font-size:12px;font-weight:800;color:var(--muted);margin:13px 0 5px;text-transform:uppercase;letter-spacing:.4px}
-  .seg-panel textarea.ids-ta{min-height:56px;margin:0}
+  .seg-panel textarea.ids-ta{min-height:56px;margin:0;overflow-y:auto;resize:vertical}
   .tdl-list{display:flex;flex-direction:column;gap:6px;margin:2px 0 9px}
   .tdl-row{background:var(--accent-soft);border-radius:9px;padding:8px 11px}
   .tdl-txt{font-size:14px;font-weight:600}
@@ -5402,7 +5402,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=261;
+const BUILD=263;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -5625,20 +5625,27 @@ function livePatchSharedText(team){
     if(el===ae) return;                                                  // never touch the box the cursor is in
     const k=el.getAttribute("data-lock"); if(!k) return;
     if((nowT-(_fieldEditAt[k]||0)) < 2500) return;                       // I typed here a moment ago — my value wins until my own write echoes back
-    let v, seg, person;
+    let v, seg, person, idsIid=null, idsF=null, idsSvt=0, idsLoc=null;
     if(k.indexOf("by:")===0){ const rest=k.slice(3), si=rest.indexOf(":"); seg=rest.slice(0,si); person=rest.slice(si+1);
       const svt=((lm.byPersonAt||{})[seg]||{})[person]||0, lvt=((meeting.byPersonAt||{})[seg]||{})[person]||0;
       if(lvt>=svt) return;                                               // my copy of this box is at least as new — don't let a stale stream revert it (LWW, no fragile time window)
       v=((lm.byPerson||{})[seg]||{})[person]; }
     else if(k.indexOf("note:")===0){ const f=k.slice(5); v=(lm.notes||{})[f]; }
-    else if(k.indexOf("ids:")===0){ const rest=k.slice(4), si=rest.indexOf(":"); const iid=rest.slice(0,si), f=rest.slice(si+1); const iss=(team.issues||[]).find(x=>x&&x.id===iid); v=iss&&iss.ids?iss.ids[f]:undefined; }
+    else if(k.indexOf("ids:")===0){ const rest=k.slice(4), si=rest.indexOf(":"); idsIid=rest.slice(0,si); idsF=rest.slice(si+1);
+      const iss=(team.issues||[]).find(x=>x&&x.id===idsIid); if(!iss||!iss.ids) return;
+      idsSvt=(iss.idsAt||{})[idsF]||0;
+      idsLoc=mtgTeam()?((mtgTeam().issues||[]).find(x=>x&&x.id===idsIid)):null;
+      const lvt=(idsLoc&&idsLoc.idsAt?idsLoc.idsAt[idsF]:0)||0;
+      if(lvt>=idsSvt) return;                                            // my copy of this IDS box is at least as new — don't let a stale stream revert what I typed (LWW, same guard as WIFLS)
+      v=iss.ids[idsF]; }
     else return;
     if(v===undefined) v="";
     if(el.value!==v){ el.value=v;                                        // stream it in
       if(k.indexOf("by:")===0){ meeting.byPerson=meeting.byPerson||{}; meeting.byPerson[seg]=meeting.byPerson[seg]||{}; meeting.byPerson[seg][person]=v;   // keep local model in sync so Next/save carries it
         const svt=((lm.byPersonAt||{})[seg]||{})[person]||0; meeting.byPersonAt=meeting.byPersonAt||{}; meeting.byPersonAt[seg]=meeting.byPersonAt[seg]||{}; meeting.byPersonAt[seg][person]=svt; }   // adopt their stamp so we don't re-win with the old value
       else if(k.indexOf("note:")===0){ meeting.notes=meeting.notes||{}; meeting.notes[k.slice(5)]=v; }
-      // IDS text lives on the issue record; the full adopt updates TEAM().issues, so no extra local write needed here
+      else if(idsIid){ if(idsLoc){ idsLoc.ids=idsLoc.ids||{}; idsLoc.ids[idsF]=v; idsLoc.idsAt=idsLoc.idsAt||{}; idsLoc.idsAt[idsF]=idsSvt; }   // adopt their value + stamp locally so Next/save carries it and we don't re-win with the old text
+        autoGrowTa(el); }
     }
   });
 }
@@ -5764,8 +5771,8 @@ function saveL10(immediate, ending){   // persist the current meeting (team L10 
     st.issues=(st.issues||[]).map(x=>{ if(!x||!x.id) return x;
       const sv=serverIssues[x.id];
       const touched=_touchedIssues.has(x.id) || !!mineIds[x.id];
-      if(!touched){ if(sv===undefined) return x; pickSolved(sv, x); return sv; }   // untouched existing → server wins, but a locally-newer solve still carries (LWW); brand-new → keep local
-      if(sv && sv.ids){ x.ids=x.ids||{}; const mine=mineIds[x.id]||{}; Object.keys(sv.ids).forEach(f=>{ if(!mine[f]) x.ids[f]=sv.ids[f]; }); }   // keep server's IDS text for fields I'm not editing
+      if(!touched){ if(sv===undefined) return x; pickSolved(sv, x); resolveIds(sv, x); return sv; }   // untouched existing → server wins, but a locally-newer IDS field (by idsAt stamp) or solve still carries (LWW); brand-new → keep local
+      if(sv) resolveIds(x, sv);                                               // touched → local wins, but a SERVER-newer IDS field (by stamp) still carries — replaces the old active-lock-only guard that lost text once the lock expired
       pickSolved(x, sv);                                                      // and if the SERVER's solve is newer than mine, honor it — the register converges either way
       return x;
     });
@@ -5906,6 +5913,31 @@ function reconcileBy(next, prev){ if(!next||!prev) return;
       const pvt=(pAt[sg]||{})[pn]||0, nvt=((nlm.byPersonAt||{})[sg]||{})[pn]||0;
       if(pvt>nvt){ nlm.byPerson=nlm.byPerson||{}; (nlm.byPerson[sg]=nlm.byPerson[sg]||{})[pn]=pBP[sg][pn];
         nlm.byPersonAt=nlm.byPersonAt||{}; (nlm.byPersonAt[sg]=nlm.byPersonAt[sg]||{})[pn]=pvt; } })); }); }
+// ===== IDS text boxes (What / Clarify / Discuss / Solve) = per-field last-writer-wins, same as WIFLS =====
+// Build 263: these four boxes had NONE of the WIFLS protection, so after you paused typing (>2.5s) a stale
+// server echo could stream the old text back in or a wholesale rebuild could revert the box — "the boxes
+// flicker and sometimes delete what is typed." Now each field carries a monotonic stamp in issue.idsAt[field],
+// bumped on every keystroke; the save-merge resolves each field by newest stamp (resolveIds), livePatch only
+// streams a teammate's value in when THEIRS is newer, and reconcileIds keeps a locally-newer field across a
+// remote rebuild. Old issues (no idsAt) read as stamp 0 → the previous "server wins unless I'm actively
+// typing" behavior, so this is backward-compatible.
+const IDS_FIELDS=["what","clarify","discuss","solve"];
+function stampIds(issue,f){ if(!issue) return; issue.idsAt=issue.idsAt||{}; issue.idsAt[f]=Math.max(Date.now(),(issue.idsAt[f]||0)+1); }
+// Resolve IDS fields between a base record and another copy: for each field, whichever has the newer stamp wins,
+// mutating `base` in place. (base=server for an untouched issue so a locally-newer field still carries; base=local
+// for a touched issue so a server-newer field still carries.)
+function resolveIds(base, other){ if(!base||!other) return;
+  base.ids=base.ids||{}; const bAt=base.idsAt=base.idsAt||{}, oIds=other.ids||{}, oAt=other.idsAt||{};
+  IDS_FIELDS.forEach(f=>{ const bt=bAt[f]||0, ot=oAt[f]||0; if(ot>bt){ base.ids[f]=oIds[f]; bAt[f]=ot; } }); }
+// Keep a locally-newer IDS field across a wholesale remote adopt (mirror of reconcileBy for WIFLS).
+function reconcileIds(next, prev){ if(!next||!prev) return;
+  const pm={}; (prev.teams||[]).concat(prev.huddles||[]).forEach(t=>((t&&t.issues)||[]).forEach(x=>{ if(x&&x.id) pm[x.id]=x; }));
+  (next.teams||[]).concat(next.huddles||[]).forEach(t=>((t&&t.issues)||[]).forEach(nx=>{ const px=pm[nx.id]; if(!px||!px.idsAt) return;
+    nx.ids=nx.ids||{}; nx.idsAt=nx.idsAt||{};
+    IDS_FIELDS.forEach(f=>{ const pt=(px.idsAt||{})[f]||0, nt=(nx.idsAt||{})[f]||0; if(pt>nt){ nx.ids[f]=(px.ids||{})[f]; nx.idsAt[f]=pt; } }); })); }
+// Grow a textarea to fit its content so you don't have to drag it open to read it all; past ~half the screen it
+// scrolls inside the box instead of pushing the Solve button off the page.
+function autoGrowTa(el){ if(!el) return; el.style.height="auto"; el.style.height=Math.min(el.scrollHeight+2, Math.round((window.innerHeight||700)*0.5))+"px"; }
 // ===== Navigation (segment / timer / IDS-focus) = navAt last-writer-wins, same idea as solved & WIFLS =====
 // The facilitator sets meeting.seg + bumpNav() locally and the screen moves INSTANTLY, but the write takes a
 // round-trip to echo back from Firestore. In that window an UNRELATED incoming snapshot (a teammate's WIFLS
@@ -6180,7 +6212,7 @@ function adoptMulti(){
   const sc=$("main")?$("main").scrollTop:0;
   const pend=pendingMeetingTodos();
   const nextData=migrate(merged);
-  reconcileSolved(nextData, data); reconcileBy(nextData, data); reconcileNav(nextData, data);   // LWW: a locally-newer solve / WIFLS box / segment survives a stale incoming snapshot (echo or another team's write). Done before the compares below so they see the resolved state — and so the facilitator's just-clicked segment can't be rolled back by a stale echo.
+  reconcileSolved(nextData, data); reconcileBy(nextData, data); reconcileIds(nextData, data); reconcileNav(nextData, data);   // LWW: a locally-newer solve / WIFLS box / IDS field / segment survives a stale incoming snapshot (echo or another team's write). Done before the compares below so they see the resolved state — and so the facilitator's just-clicked segment can't be rolled back by a stale echo.
   // Our OWN write echoes back from the server as a fresh snapshot. If the incoming state is byte-identical to
   // what's already on screen, DON'T rebuild the view — a wholesale switchView here is exactly what made buttons
   // need a second click right after you acted. We still rebind data + refresh the merge baselines; we only skip
@@ -6228,6 +6260,14 @@ function adoptMulti(){
   if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected||visionUnaffected||healthUnaffected||coRocksUnaffected) && !recovered)){
     // Preserve the caret: if the cursor is in a note/IDS box, put it back after the rebuild so a teammate's
     // edit elsewhere never yanks you out of what you're typing.
+    // IN-PLACE CHART SYNC (build 262): a teammate's chart/photo edit (or our own save echoing back) reaches here
+    // because acSig changed — but if the chart is live on screen, update only the changed boxes + the header
+    // numbers instead of a wholesale switchView that tears the whole tree down. This is the second of the two
+    // flickers a single box edit caused (your own render was the first). V/TO mode and the List view still take
+    // the full rebuild below; recovered (a re-merged meeting to-do) always takes it too.
+    if(currentView==="vision" && visionMode!=="vto" && !recovered && acLiveOnScreen()){
+      acRefreshInPlace(); if($("main")) $("main").scrollTop=sc; return;
+    }
     const act=document.activeElement, fk=(act&&act.getAttribute)?act.getAttribute("data-lock"):null;
     const ss=(fk&&act.selectionStart!=null)?act.selectionStart:null, se=(fk&&act.selectionEnd!=null)?act.selectionEnd:null;
     switchView(currentView); if($("main")) $("main").scrollTop=sc;
@@ -10876,6 +10916,39 @@ function discardDraftChart(){ if(!canDraftChart()||!data.accountabilityDraft) re
   if(!confirm("Discard the draft chart? Everything you built in the draft is deleted. The live chart is unchanged.")) return;
   delete data.accountabilityDraft; acDraftMode=false; save(); renderAccountability(); setSync("Draft discarded");
 }
+// --- Accountability-chart header pieces, shared by the full render AND the in-place refresh (build 262) ---
+// Pulling these out means a seat edit or an incoming sync can refresh just the title / staff counts / pillar
+// switcher in place, instead of rebuilding the whole screen (which tore down and redrew all ~145 chart boxes —
+// the "whole page flickers" complaint). The full render and the patch now draw from the exact same source.
+function acChartTitle(){
+  const funcs=allowedFuncSeats(); const inViewFunc=funcs.find(f=>f.id===acFunction);
+  return acDraftMode?"📝 Draft — Accountability Chart":((acFunction!=='all' && inViewFunc&&inViewFunc.role)?inViewFunc.role+" Accountability Chart":"Accountability Chart");
+}
+function acStaffBarHtml(){
+  const sc=chartStaffCounts();
+  return (sc.funcs.length && !acDraftMode)?`<div class="ac-staff"><span class="ac-staff-lbl">👥 Staff</span>${sc.funcs.map(f=>`<button class="ac-staff-b ${f.id===acFunction?"cur":""}" data-func="${f.id}">${esc(f.role)} <b>${sc.byFunc[f.id]}</b></button>`).join("")}${sc.shared?`<span class="ac-staff-shared" title="Leadership &amp; shared roles not tied to one facility — the Visionary, the Integrator, and any shared/staff seats. These make the facilities add up to the company total.">Shared / Leadership <b>${sc.shared}</b></span>`:""}<span class="ac-staff-tot" title="Everyone on the chart — the facilities plus shared/leadership roles">Company <b>${sc.company}</b></span></div>`:"";
+}
+function acPickerHtml(){
+  const funcs=allowedFuncSeats();
+  return (funcs.length && !acDraftMode)?`<div class="ac-funcs"><button class="ac-func ${(acFunction==='all'||!acFunction)?"active":""}" data-func="all">Whole company</button>${funcs.map(f=>`<button class="ac-func ${f.id===acFunction?"active":""}" data-func="${f.id}">${esc(f.role||"Function")}</button>`).join("")}</div>`:"";
+}
+// Is the live d3 chart actually on screen right now? (chart view, built, its <svg> still in the host)
+function acLiveOnScreen(){ const h=$("#acD3"); return acView==="chart" && !!_d3chart && !!h && !!h.querySelector("svg"); }
+// Rebind the facility buttons inside a freshly-swapped header node (they carry data-func like the full render's).
+function acBindFuncButtons(root){ if(!root) return; root.querySelectorAll("[data-func]").forEach(b=>b.onclick=()=>{ acFunction=b.dataset.func; saveAcFunction(); _d3wantFit=true; renderAccountability(); }); }
+// Refresh title + staff bar + pillar switcher IN PLACE — swap just those nodes, never the whole wrap.
+function acPatchHeader(){
+  const wrap=$("#visionWrap"); if(!wrap) return;
+  const tEl=wrap.querySelector(".ac-title"); if(tEl) tEl.textContent=acChartTitle();
+  const sHtml=acStaffBarHtml(), sEl=wrap.querySelector(".ac-staff");
+  if(sEl){ if(sHtml){ sEl.insertAdjacentHTML("afterend", sHtml); const nw=sEl.nextElementSibling; sEl.remove(); acBindFuncButtons(nw); } else sEl.remove(); }
+  else if(sHtml && tEl){ tEl.insertAdjacentHTML("afterend", sHtml); acBindFuncButtons(tEl.nextElementSibling); }
+  const pHtml=acPickerHtml(), pEl=wrap.querySelector(".ac-funcs");
+  if(pEl){ if(pHtml){ pEl.insertAdjacentHTML("afterend", pHtml); const nw=pEl.nextElementSibling; pEl.remove(); acBindFuncButtons(nw); } else pEl.remove(); }
+  else if(pHtml){ const tb=wrap.querySelector(".ac-toolbar"); if(tb){ tb.insertAdjacentHTML("afterend", pHtml); acBindFuncButtons(tb.nextElementSibling); } }
+}
+// The in-place path a seat edit / sync takes when the chart is live: update only the changed boxes + the header.
+function acRefreshInPlace(){ acPatchHeader(); renderChartD3(true); }
 function renderAccountability(){
   if(acView==="free") acView="chart";   // Free layout removed — anyone still on it falls back to the Chart
   if(acDraftMode && !data.accountabilityDraft) acDraftMode=false;   // draft removed by another leader → back to live
@@ -10886,15 +10959,12 @@ function renderAccountability(){
   const visIds=acVisibleIds(); const inView=s=>!visIds||visIds.has(s.id);
   const byParent={}; seats.forEach(s=>{ if(!inView(s))return; const k=s.parent||"root"; (byParent[k]=byParent[k]||[]).push(s); });
   const roots=byParent["root"]||[];
-  const funcs=allowedFuncSeats();   // pillar switcher (hidden while drafting)
-  const picker=(funcs.length && !acDraftMode)?`<div class="ac-funcs"><button class="ac-func ${(acFunction==='all'||!acFunction)?"active":""}" data-func="all">Whole company</button>${funcs.map(f=>`<button class="ac-func ${f.id===acFunction?"active":""}" data-func="${f.id}">${esc(f.role||"Function")}</button>`).join("")}</div>`:"";
+  const picker=acPickerHtml();   // pillar switcher (hidden while drafting)
   // Title the chart by the PILLAR actually in view — never a fixed "Shared Services" for everyone.
   // Christina (Texas) sees "Texas Facility Accountability Chart"; leadership sees whichever pillar
   // they've selected. Falls back to a plain title when no specific pillar is in view.
-  const inViewFunc=funcs.find(f=>f.id===acFunction);
-  const chartTitle=acDraftMode?"📝 Draft — Accountability Chart":((acFunction!=='all' && inViewFunc&&inViewFunc.role)?inViewFunc.role+" Accountability Chart":"Accountability Chart");
-  const sc=chartStaffCounts();
-  const staffBar=(sc.funcs.length && !acDraftMode)?`<div class="ac-staff"><span class="ac-staff-lbl">👥 Staff</span>${sc.funcs.map(f=>`<button class="ac-staff-b ${f.id===acFunction?"cur":""}" data-func="${f.id}">${esc(f.role)} <b>${sc.byFunc[f.id]}</b></button>`).join("")}${sc.shared?`<span class="ac-staff-shared" title="Leadership &amp; shared roles not tied to one facility — the Visionary, the Integrator, and any shared/staff seats. These make the facilities add up to the company total.">Shared / Leadership <b>${sc.shared}</b></span>`:""}<span class="ac-staff-tot" title="Everyone on the chart — the facilities plus shared/leadership roles">Company <b>${sc.company}</b></span></div>`:"";
+  const chartTitle=acChartTitle();
+  const staffBar=acStaffBarHtml();
   // Draft controls (leadership): banner + Publish/Discard while drafting; a start/resume entry otherwise.
   const draftBar = acDraftMode
     ? `<div class="draft-bar"><div class="db-lbl">📝 <b>You're editing a DRAFT</b> — the live chart and everyone's access are untouched. Rearrange freely, then publish.</div>
@@ -11024,7 +11094,7 @@ function reparentSeat(id, targetId){
   const s=acSeats().find(x=>x.id===id); if(!s || s.parent===targetId) return;
   s.parent=targetId; save();
   const tRole=(acSeats().find(x=>x.id===targetId)||{}).role||"new manager";
-  renderAccountability(); setSync("Moved — now reports to "+tRole);
+  if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); setSync("Moved — now reports to "+tRole);
 }
 document.addEventListener("pointermove", seatDragMove);
 document.addEventListener("pointerup", seatDragUp);
@@ -11155,23 +11225,46 @@ function renderChartD3(keepView){
   const h=Math.round(Math.max(380,(r&&r.height)|| (window.innerHeight?window.innerHeight-180:560)));
   host.style.width=w+"px"; host.style.height=h+"px";
   const hasKids=id=>(treeKids[id]||0)>0;   // only TREE (non-side) children get a collapse toggle
+  // IN-PLACE UPDATE vs. FULL BUILD (build 262). If the chart is ALREADY built into this same host, update it in
+  // place — redraw only the nodes that actually changed and keep the current pan/zoom — instead of blanking the
+  // host and rebuilding all ~145 boxes. That teardown-and-redraw was the "whole page flickers on every edit" (and
+  // it fired TWICE per edit: once for your own save, once when the save echoed back through sync). We re-set
+  // nodeContent/nodeHeight first so the new boxes use the CURRENT child-counts & collapse state, not the first
+  // build's stale closures. If an in-place render ever throws, we drop the instance and fall back to a full build.
+  const reuse = !!_d3chart && !!host.querySelector("svg");
+  let didInPlace=false;
+  if(reuse){
+    try{
+      _d3chart
+        .svgWidth(w).svgHeight(h)
+        .nodeHeight(d=> d.data._seat ? d3NodeH(d.data._seat) : 1)
+        .nodeContent(d=> d.data._syn ? '<div style="width:1px;height:1px"></div>' : d3NodeCard(d.data._seat, hasKids(d.data.id), _d3collapsed.has(d.data.id)))
+        .data(data)
+        .render();
+      didInPlace=true;
+    }catch(e){ console.warn("AC in-place update failed — rebuilding from scratch", e); _d3chart=null; didInPlace=false; }
+  }
+  if(!didInPlace){
+    try{
+      host.innerHTML="";   // d3-org-chart appends a fresh <svg> each time; clear so we never stack charts
+      _d3chart=new d3.OrgChart()
+        .container("#acD3")
+        .svgWidth(w).svgHeight(h)
+        .data(data)
+        .duration(0)   // no tweened transitions: node positions settle synchronously (rAF doesn't fire in a hidden tab, and instant layout keeps getBoundingClientRect hit-testing accurate)
+        .nodeWidth(()=>228)
+        .nodeHeight(d=> d.data._seat ? d3NodeH(d.data._seat) : 1)
+        .childrenMargin(()=>52).siblingsMargin(()=>22).neighbourMargin(()=>22).compactMarginBetween(()=>22).compactMarginPair(()=>26)
+        .compact(false)
+        .initialExpandLevel(99)   // our `data` is already collapse-filtered, so show every node the FIRST render — no second expandAll() render
+        .nodeContent(d=> d.data._syn ? '<div style="width:1px;height:1px"></div>' : d3NodeCard(d.data._seat, hasKids(d.data.id), _d3collapsed.has(d.data.id)))
+        .linkUpdate(function(d){ const hide=d&&d.parent&&d.parent.data&&d.parent.data._syn;   // orange, bold connectors (hide links to the synthetic root)
+          d3.select(this).attr("stroke", hide?"transparent":"#d85e16").attr("stroke-width", hide?0:3).attr("stroke-opacity",1); })
+        .onNodeClick(()=>{})   // library click handler is suppressed by d3-zoom + foreignObject anyway; taps go through the CAPTURE-phase handler below
+        .render();
+    }catch(e){ console.error("d3 chart error",e); host.innerHTML='<div class="hint" style="padding:24px">Chart failed to render: '+esc(e.message||"")+'</div>'; return; }
+  }
   try{
-    host.innerHTML="";   // d3-org-chart appends a fresh <svg> each time; clear so we never stack charts
-    _d3chart=new d3.OrgChart()
-      .container("#acD3")
-      .svgWidth(w).svgHeight(h)
-      .data(data)
-      .duration(0)   // no tweened transitions: node positions settle synchronously (rAF doesn't fire in a hidden tab, and instant layout keeps getBoundingClientRect hit-testing accurate)
-      .nodeWidth(()=>228)
-      .nodeHeight(d=> d.data._seat ? d3NodeH(d.data._seat) : 1)
-      .childrenMargin(()=>52).siblingsMargin(()=>22).neighbourMargin(()=>22).compactMarginBetween(()=>22).compactMarginPair(()=>26)
-      .compact(false)
-      .initialExpandLevel(99)   // our `data` is already collapse-filtered, so show every node the FIRST render — no second expandAll() render
-      .nodeContent(d=> d.data._syn ? '<div style="width:1px;height:1px"></div>' : d3NodeCard(d.data._seat, hasKids(d.data.id), _d3collapsed.has(d.data.id)))
-      .linkUpdate(function(d){ const hide=d&&d.parent&&d.parent.data&&d.parent.data._syn;   // orange, bold connectors (hide links to the synthetic root)
-        d3.select(this).attr("stroke", hide?"transparent":"#d85e16").attr("stroke-width", hide?0:3).attr("stroke-opacity",1); })
-      .onNodeClick(()=>{})   // library click handler is suppressed by d3-zoom + foreignObject anyway; taps go through the CAPTURE-phase handler below
-      .render();
     // Robust tap dispatch. Two obstacles: (1) d3-zoom lives on the inner <svg> and stops pointer events before
     // they bubble, so we listen in the CAPTURE phase on the (persistent) host — that fires FIRST. (2) Chromium
     // doesn't hit-test HTML inside a transformed <foreignObject>, so e.target / elementFromPoint return the
@@ -11198,10 +11291,13 @@ function renderChartD3(keepView){
     _d3sideSeats=sideSeats;             // remember for a search-jump re-render
     appendSideSeats(host, sideSeats);   // draw the left/right side reports beside their managers
     // Fit only on first open or an explicit view/facility change; otherwise RESTORE the user's current pan/zoom
-    // so a background re-render never auto-zooms them out.
-    if(_d3wantFit && !keepView){ _d3wantFit=false; setTimeout(()=>{ try{ _d3chart.fit(); }catch(e){} }, 120); }
-    else if(_d3xform){ setTimeout(()=>{ try{ const st=_d3chart.getChartState(); st.svg.call(st.zoomBehavior.transform, d3.zoomIdentity.translate(_d3xform.x,_d3xform.y).scale(_d3xform.k)); }catch(e){} }, 30); }
-  }catch(e){ console.error("d3 chart error",e); host.innerHTML='<div class="hint" style="padding:24px">Chart failed to render: '+esc(e.message||"")+'</div>'; }
+    // so a background re-render never auto-zooms them out. On an in-place update the svg/zoomBehavior already
+    // exist, so we apply synchronously (no setTimeout → no visible jump) — that 30ms hop was itself a flicker.
+    const doFit=()=>{ try{ _d3chart.fit(); }catch(e){} };
+    const doRestore=()=>{ try{ const st=_d3chart.getChartState(); st.svg.call(st.zoomBehavior.transform, d3.zoomIdentity.translate(_d3xform.x,_d3xform.y).scale(_d3xform.k)); }catch(e){} };
+    if(_d3wantFit && !keepView){ _d3wantFit=false; didInPlace?doFit():setTimeout(doFit, 120); }
+    else if(_d3xform){ didInPlace?doRestore():setTimeout(doRestore, 30); }
+  }catch(e){ console.error("d3 chart tail error",e); }
 }
 function d3ToggleCollapse(id){
   if(_d3collapsed.has(id)) _d3collapsed.delete(id); else _d3collapsed.add(id);
@@ -11284,7 +11380,7 @@ function connectSide(parentId){
     document.querySelectorAll(".cs-side").forEach(b=>b.onclick=()=>render(b.dataset.side));
     $("#cs-cancel").onclick=closeSheet;
     $("#cs-attach").onclick=()=>{ const id=$("#cs-existing").value; const s=byId[id]; if(!s) return;
-      s.parent=parentId; s.side=side; save(); closeSheet(); renderAccountability(); setSync("Connected as a side report ✓"); };
+      s.parent=parentId; s.side=side; save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); setSync("Connected as a side report ✓"); };
     $("#cs-new").onclick=()=>{ closeSheet(); addSeatUnder(parentId, side); };
   };
   render("right");
@@ -11594,9 +11690,9 @@ function editSeat(id, newParent){
       if(Object.keys(perms).length) rec.perms=perms; else delete rec.perms;
     }
     if(isNew) seats.push(rec);
-    save(); closeSheet(); renderAccountability();
+    save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability();
   };
-  if(!isNew) $("#s-del").onclick=()=>{ if(confirm("Delete this seat? Seats reporting to it move to top level.")){ seats.forEach(x=>{ if(x.parent===id) x.parent=null; }); acDoc().seats=seats.filter(x=>x.id!==id); save(); closeSheet(); renderAccountability(); } };
+  if(!isNew) $("#s-del").onclick=()=>{ if(confirm("Delete this seat? Seats reporting to it move to top level.")){ seats.forEach(x=>{ if(x.parent===id) x.parent=null; }); acDoc().seats=seats.filter(x=>x.id!==id); save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); } };
 }
 /* A FOCUSED "Add a seat" dialog — just the fields you need to create a seat (role, people, who it reports to,
    whether it's a team, placement, color, responsibilities). No delete / permissions / dotted-line / clone —
@@ -11645,7 +11741,7 @@ function addSeatUnder(parentId, preSide){
     { const cb=document.querySelector('.as-color.on'); const cv=cb?cb.dataset.color:""; if(cv) rec.color=cv; }
     rec.responsibilities=[...document.querySelectorAll(".as-resp")].map(i=>i.value.trim()).filter(Boolean);
     seats.push(rec);
-    save(); closeSheet(); renderAccountability();
+    save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability();
     setSync("Seat added ✓");
   };
 }
@@ -13290,7 +13386,8 @@ function renderSegContent(i){
             ? `<button class="btn" id="ids-reopen">↩ Reopen issue</button>`
             : `<button class="btn" id="ids-solved">Mark Solved</button>`}
         </div></div>`;
-      c.querySelectorAll(".ids-ta").forEach(t=>t.oninput=()=>{ active.ids[t.dataset.f]=t.value; touchLock("ids:"+active.id+":"+t.dataset.f); saveL10(); });
+      c.querySelectorAll(".ids-ta").forEach(t=>{ autoGrowTa(t);   // fit existing text on open so you don't have to drag the box bigger
+        t.oninput=()=>{ active.ids[t.dataset.f]=t.value; stampIds(active, t.dataset.f); touchLock("ids:"+active.id+":"+t.dataset.f); autoGrowTa(t); saveL10(); }; });
       const back=()=>{ meeting.activeIssue=null; bumpNav(); saveL10(true); renderSegContent(i); };   // persist the close with a nav bump — without it, activeIssue (a synced nav field) was cleared only locally, so the facilitator's own older "open" echo reconciled the worksheet back open ("Back / keep-open needs a second click", same stale-echo bug as Mark Solved)
       $("#ids-back").onclick=back; $("#ids-keep").onclick=back;
       { const bs=$("#ids-solved"); if(bs) bs.onclick=()=>{
