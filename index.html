@@ -5406,7 +5406,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=267;
+const BUILD=268;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -5810,8 +5810,15 @@ function addMeetingTodo(nt){
 // One-way and non-destructive — it never overwrites Discussion text already typed in the L10.
 function seedIdsFromNote(x){
   if(!x) return;
-  if(!x.ids) x.ids={what:x.text||"",clarify:"",discuss:"",solve:""};
-  if(!(x.ids.discuss||"").trim() && (x.discussion||"").trim()) x.ids.discuss=x.discussion;
+  if(!x.ids) x.ids={what:"",clarify:"",discuss:"",solve:""};
+  // Pre-fill the WHAT box from the issue statement until someone actually edits it. Build 263's per-field
+  // LWW save-merge/reconcile keeps a field only when its idsAt stamp beats the server's — so an UNSTAMPED
+  // seed (the old `what:x.text`, stamp 0) lost to the server's empty copy on the first save/echo and the
+  // box came up blank ("work on an issue no longer pre-fills the boxes"). Seed only while nobody has ever
+  // typed What (no stamp) and STAMP it so the merge carries it; once anyone edits What the stamp exists and
+  // we never re-seed, even if they clear it on purpose.
+  if(!(x.idsAt&&x.idsAt.what) && !(x.ids.what||"").trim() && (x.text||"").trim()){ x.ids.what=x.text; stampIds(x,"what"); }
+  if(!(x.ids.discuss||"").trim() && (x.discussion||"").trim()){ x.ids.discuss=x.discussion; stampIds(x,"discuss"); }
 }
 // Persist ONE Rock (create/edit/delete) by MERGING it into the latest copy of its home team — same anti-clobber
 // discipline as scorecard cells, so a Rock is never lost to a concurrent save or a remote refresh. key selects
