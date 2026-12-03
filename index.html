@@ -5402,7 +5402,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=263;
+const BUILD=264;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -11239,6 +11239,7 @@ function renderChartD3(keepView){
         .svgWidth(w).svgHeight(h)
         .nodeHeight(d=> d.data._seat ? d3NodeH(d.data._seat) : 1)
         .nodeContent(d=> d.data._syn ? '<div style="width:1px;height:1px"></div>' : d3NodeCard(d.data._seat, hasKids(d.data.id), _d3collapsed.has(d.data.id)))
+        .initialExpandLevel(99)   // REQUIRED on reuse: the library expands by initialExpandLevel only on the FIRST draw, then permanently resets it to 1, and our freshly-built node objects carry no _expanded flag — so without this, an in-place .data().render() collapses everything below the top row (the "chart deleted except Visionary & Integrator" regression). Our `data` is already collapse-filtered, so re-expanding every node it contains is exactly right; a per-box ▾ collapse stays hidden because those nodes aren't in `data` at all.
         .data(data)
         .render();
       didInPlace=true;
