@@ -5402,7 +5402,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=264;
+const BUILD=265;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -11213,9 +11213,13 @@ function renderChartD3(keepView){
   const treeSeats=visible.filter(s=>!isSideSeat(s));
   const vIds=new Set(treeSeats.map(s=>s.id));
   const treeKids={}; treeSeats.forEach(s=>{ if(s.parent&&ids.has(s.parent)) treeKids[s.parent]=(treeKids[s.parent]||0)+1; });   // collapse toggle counts TREE children only
-  const data=treeSeats.map(s=>({ id:s.id, parentId:(s.parent&&vIds.has(s.parent))?s.parent:"", _seat:s }));
+  // _expanded:true on EVERY node is the authoritative "show this node" flag the library reads via expandSomeNodes.
+  // Our `data` is already collapse-filtered (collapsed subtrees are absent), so every node here must be visible.
+  // Setting it explicitly (not just leaning on initialExpandLevel, which the library resets to 1 after the first
+  // draw) is what keeps an in-place reuse from collapsing the tree to the top row on a multi-root view (build 265).
+  const data=treeSeats.map(s=>({ id:s.id, parentId:(s.parent&&vIds.has(s.parent))?s.parent:"", _seat:s, _expanded:true }));
   const rootN=data.filter(d=>!d.parentId).length;
-  if(rootN!==1){ data.forEach(d=>{ if(!d.parentId) d.parentId="__root__"; }); data.unshift({id:"__root__",parentId:"",_seat:null,_syn:true}); }
+  if(rootN!==1){ data.forEach(d=>{ if(!d.parentId) d.parentId="__root__"; }); data.unshift({id:"__root__",parentId:"",_seat:null,_syn:true,_expanded:true}); }
   // Build synchronously with EXPLICIT pixel sizes. getBoundingClientRect forces a layout so the size is
   // real even right after innerHTML; we pass svgWidth/svgHeight so d3-org-chart never falls back to its
   // window.innerHeight-based default (which is −100 when innerHeight reads 0). No rAF — that doesn't fire
@@ -11239,10 +11243,15 @@ function renderChartD3(keepView){
         .svgWidth(w).svgHeight(h)
         .nodeHeight(d=> d.data._seat ? d3NodeH(d.data._seat) : 1)
         .nodeContent(d=> d.data._syn ? '<div style="width:1px;height:1px"></div>' : d3NodeCard(d.data._seat, hasKids(d.data.id), _d3collapsed.has(d.data.id)))
-        .initialExpandLevel(99)   // REQUIRED on reuse: the library expands by initialExpandLevel only on the FIRST draw, then permanently resets it to 1, and our freshly-built node objects carry no _expanded flag — so without this, an in-place .data().render() collapses everything below the top row (the "chart deleted except Visionary & Integrator" regression). Our `data` is already collapse-filtered, so re-expanding every node it contains is exactly right; a per-box ▾ collapse stays hidden because those nodes aren't in `data` at all.
+        .initialExpandLevel(99)   // belt-and-suspenders with _expanded:true on the data (see above): both tell the library to show every node on reuse, where it otherwise collapses to the top row
         .data(data)
         .render();
-      didInPlace=true;
+      // SELF-HEAL: if the chart still came back collapsed (fewer seats visible than we passed), don't leave the
+      // user staring at the top row — drop the instance and fall through to a guaranteed full rebuild below.
+      const _want=data.filter(d=>d._seat).length;
+      let _shown=_want; try{ _shown=(_d3chart.getChartState().root.descendants()||[]).filter(d=>d.data&&d.data._seat).length; }catch(e){}
+      if(_shown>=_want){ didInPlace=true; }
+      else { console.warn("AC in-place collapsed ("+_shown+"/"+_want+") — full rebuild"); _d3chart=null; didInPlace=false; }
     }catch(e){ console.warn("AC in-place update failed — rebuilding from scratch", e); _d3chart=null; didInPlace=false; }
   }
   if(!didInPlace){
