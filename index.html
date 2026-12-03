@@ -5406,7 +5406,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=266;
+const BUILD=267;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -11946,14 +11946,43 @@ function pulseList(){
 }
 function pulseScheduled(m){ return m.active!==false && pulseHhmm(m.time)!=null && (m.cadence==="daily" || m.day!=null); }
 function pulseRanToday(team){ if(!team) return false; const iso=todayIso(); return (team.meetings||[]).some(r=>r&&r.date===iso); }
+// TIMEZONE-AWARE dates for the Pulse run-check. todayIso() is UTC, so after ~6pm CT the UTC date rolls to
+// tomorrow and a meeting that ran TODAY (e.g. Admissions at 3:17pm) stopped matching "today" → it got flagged
+// overdue. These compute the calendar date in the MEETING's own timezone, matching how isToday already works.
+function pulseTzDateIso(ms, tz){ try{ const z=PULSE_IANA[tz]||"America/Chicago";
+    return new Intl.DateTimeFormat('en-CA',{timeZone:z,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
+  }catch(e){ return new Date(ms).toISOString().slice(0,10); } }
+function pulseTodayIso(tz){ return pulseTzDateIso(Date.now(), tz); }
+function pulseShiftIso(iso, n){ const d=new Date(iso+"T00:00:00Z"); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }   // pure calendar shift, no tz skew
+// A filed record's real calendar date in the team's tz: derived from the start time baked into its id
+// ("m_"+startedAt), which is authoritative; falls back to the stored (UTC) date for older records.
+function pulseRecDate(r, tz){
+  if(r && typeof r.id==="string" && r.id.indexOf("m_")===0){ const ms=parseInt(r.id.slice(2),10); if(ms>1e12) return pulseTzDateIso(ms, tz); }
+  return (r&&r.date)||""; }
+function pulseLastRec(m){ const ms=(m.team&&m.team.meetings)||[]; return ms.length?ms[ms.length-1]:null; }
+// ISO date (team tz) of the most recent scheduled occurrence on/before today. Weekly L10 on Monday viewed
+// Thursday → Monday, so a meeting run any time this cycle counts; daily → today.
+function pulseCycleStartIso(m){ const tz=m.tz||"CT", today=pulseTodayIso(tz);
+  if(m.cadence==="daily" || m.day==null) return today;
+  const dowNow=pulseTzNow(tz).dow; const back=(((dowNow - m.day)%7)+7)%7;
+  return pulseShiftIso(today, -back); }
+// Did a real L10 get filed since the most recent scheduled occurrence? (Not just "today" — that was the bug:
+// a meeting completed earlier in the week, or earlier the same day after the UTC rollover, got ignored.)
+function pulseRanThisCycle(m){ if(m.kind!=="team"||!m.team) return false;
+  const tz=m.tz||"CT", start=pulseCycleStartIso(m);
+  return (m.team.meetings||[]).some(r=>{ const d=pulseRecDate(r,tz); return d && d>=start; }); }
+function pulseRanDayLabel(iso, tz){ if(iso===pulseTodayIso(tz||"CT")) return "today"; try{ return fmtShort(iso); }catch(e){ return "this week"; } }
 function pulseLive(m){ if(m.kind!=="team"||!m.team) return false; const lm=m.team.liveMeeting; return !!(lm&&(lm.startedAt||lm.phase==="live"||lm.phase==="open")); }
 function pulseStatus(m){
   if(pulseLive(m)) return {cls:"live",label:"● Live now"};
   const tz=m.tz||"CT", sched=pulseHhmm(m.time);
   if(sched==null || (m.cadence!=="daily" && m.day==null)) return {cls:"none",label:""};
   const now=pulseTzNow(tz), isToday=(m.cadence==="daily")||now.dow===m.day;
+  // RAN THIS CYCLE → done, never overdue. Checked BEFORE the day/time branches so a meeting completed earlier
+  // this week shows "✓ Ran <day>" instead of "Next <day>" or a false "Not started" (the Admissions bug).
+  if(m.kind==="team" && pulseRanThisCycle(m)){ const r=pulseLastRec(m); const d=pulseRecDate(r, tz);
+    return {cls:"done", label:"✓ Ran "+(d?pulseRanDayLabel(d, tz):"this week")}; }
   if(!isToday) return {cls:"sched",label:"Next "+DOW_SH[m.day]+" · "+pulseFmtTime(m.time)+" "+tz};
-  if(m.kind==="team" && pulseRanToday(m.team)) return {cls:"done",label:"✓ Ran today"};
   const delta=sched-now.mins;
   if(delta>120) return {cls:"sched",label:"Today · "+pulseFmtTime(m.time)+" "+tz};
   if(delta>0) return {cls:"soon",label:"Starts in "+pulseDur(delta)};
