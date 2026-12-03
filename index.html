@@ -2116,6 +2116,9 @@
     </section>
 
     <!-- ============ MEETING PULSE ============ -->
+    <section class="view" id="view-wins">
+      <div id="winsWrap"></div>
+    </section>
     <section class="view" id="view-pulse">
       <div id="pulseWrap"></div>
     </section>
@@ -2186,6 +2189,7 @@
     <button data-view="planning" id="navPlanning" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4.6" width="17.6" height="16" rx="2.2"/><path d="M3.2 9.2h17.6M8 2.4v4M16 2.4v4"/><path d="M7.4 13.2l1.6 1.6 3-3.2"/></svg></span>Planning</button>
     <button data-view="lists"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 7.4l1.9 1.9 3.3-3.6"/><path d="M3.2 16.4l1.9 1.9 3.3-3.6"/><path d="M12 7.2h8.8M12 16.2h8.8"/></svg></span>Lists</button>
     <button data-view="people"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.2" cy="8" r="3.3"/><path d="M2.8 20.2c0-3.5 2.9-6.4 6.4-6.4s6.4 2.9 6.4 6.4"/><circle cx="17.8" cy="9.6" r="2.4"/><path d="M16.4 14.4c2.9.6 4.8 3 4.8 5.8"/></svg></span>People</button>
+    <button data-view="wins"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 5H4.5v1.5A3 3 0 0 0 7 9.4M17 5h2.5v1.5A3 3 0 0 1 17 9.4"/></svg></span>Wins</button>
     <button data-view="health" id="navHealth" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.6" y="4.4" width="18.8" height="15.2" rx="2.2"/><path d="M6 13.2h2.8l1.6-3.6 2.6 6.2 1.5-2.6H18"/></svg></span>Cabana Boy</button>
     <button data-view="evals" id="navEvals" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="4" width="13" height="17" rx="2.2"/><path d="M9 4V3.2a1.2 1.2 0 0 1 1.2-1.2h3.6A1.2 1.2 0 0 1 15 3.2V4"/><path d="M8.6 12.3l2 2 4.2-4.3"/></svg></span>Evaluations</button>
     <button data-view="recruiting" id="navRecruiting" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="8" r="3.4"/><path d="M4.5 20c0-3.6 2.9-6.5 6.5-6.5 1.3 0 2.5.4 3.5 1"/><path d="M17.5 14.5v5M20 17h-5"/></svg></span>Recruiting</button>
@@ -5402,7 +5406,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=265;
+const BUILD=266;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6230,7 +6234,7 @@ function adoptMulti(){
   // per-supervisor eval doc listener). They read NOTHING from any team slice, so a team-doc write — e.g. every
   // few seconds during any other team's live L10 — can't change what they show. Without this, sitting on the
   // Evaluations tab rebuilt the whole screen on every unrelated team write ("glitches every few seconds").
-  const companyOnlyView=(currentView==="evals"||currentView==="vision"||currentView==="proven"||currentView==="tools"||currentView==="admin"||currentView==="setup"||currentView==="guide");
+  const companyOnlyView=(currentView==="evals"||currentView==="vision"||currentView==="proven"||currentView==="tools"||currentView==="admin"||currentView==="setup"||currentView==="guide"||currentView==="wins");
   const companyUnaffected = _multiBooted && companyOnlyView && !sameAsScreen
      && JSON.stringify(companyOf(nextData))===JSON.stringify(companyOf(data));
   // MY-BOARD BLINK GUARD: the board spans all teams + the company doc, so it isn't a single-team view — but a
@@ -7724,7 +7728,7 @@ function editRock(id){
     rec.smart={s:$("#r-s").value.trim(),m:$("#r-m").value.trim(),a:$("#r-a").value.trim(),rel:$("#r-rel").value.trim(),t:$("#r-t").value.trim()};
     rec.milestones=msWork;                                   // commit the milestones built during setup
     if(isNew){ rec.updates=rec.updates||[]; (draft?(TEAM().nextRocks=TEAM().nextRocks||[]):home.rocks).push(rec); }   // optimistic local add so it shows instantly
-    saveRock(home, rec, draft); closeSheet(); renderRocks();  // merge onto latest — never lost to a concurrent save/refresh
+    saveRock(home, rec, draft); celebrateRockDone(rec, draft); closeSheet(); renderRocks();  // merge onto latest — never lost to a concurrent save/refresh
   };
   if(!isNew) $("#r-del").onclick=()=>{ if(confirm(isMirror?`Delete this Rock? It will disappear from ${home.name} too — it's one shared Rock.`:"Delete this Rock?")){ if(draft){ TEAM().nextRocks=(TEAM().nextRocks||[]).filter(x=>x.id!==id); } else { home.rocks=home.rocks.filter(x=>x.id!==id); } deleteRock(home, id, draft); closeSheet(); renderRocks(); } };
 }
@@ -13290,7 +13294,7 @@ function renderSegContent(i){
       <div class="hint rock-key" style="margin-top:8px"><span class="rk rk-on">On</span><span class="rk rk-off">Off</span><span class="rk rk-done">Done</span> · Off-track Rocks should become issues for IDS.</div></div>`;
     c.querySelectorAll("[data-rock-status]").forEach(sel=>sel.onchange=()=>{ const rid=sel.dataset.rockStatus, val=sel.value; const fr=findRockAnywhere(rid);
       sel.className="rate-input rock-stat rs-"+val;   // recolor immediately: green On / red Off / black Done
-      if(fr){ fr.r.status=val; mergeTeam(fr.team.id, t=>{ const r=(t.rocks||[]).find(x=>x&&x.id===rid); if(r) r.status=val; }); } });   // merge onto latest so a concurrent edit isn't refused
+      if(fr){ fr.r.status=val; mergeTeam(fr.team.id, t=>{ const r=(t.rocks||[]).find(x=>x&&x.id===rid); if(r) r.status=val; }); celebrateRockDone(fr.r,false); } });   // merge onto latest so a concurrent edit isn't refused
   }else if(seg.key==="todos"){
     // Review last week's To-Do list: show what's still OPEN plus what got DONE SINCE THE LAST L10 (so the
     // meeting can report "these got done, these didn't"), including to-dos ticked off on My Board / Lists
@@ -14622,7 +14626,7 @@ function renderMyBoard(){
   // Update a Rock's status / check off its next milestone right from My Board — merge-saved so a
   // concurrent edit elsewhere never refuses it.
   wrap.querySelectorAll(".mb-rock-status").forEach(sel=>sel.onchange=()=>{ const rid=sel.dataset.rock, val=sel.value; const fr=findRockAnywhere(rid);
-    if(fr){ fr.r.status=val; mergeTeam(fr.team.id, t=>{ const r=(t.rocks||[]).find(x=>x&&x.id===rid); if(r) r.status=val; }); }
+    if(fr){ fr.r.status=val; mergeTeam(fr.team.id, t=>{ const r=(t.rocks||[]).find(x=>x&&x.id===rid); if(r) r.status=val; }); celebrateRockDone(fr.r,false); }
     renderMyBoard(); });
   wrap.querySelectorAll("[data-ms-done]").forEach(b=>b.onclick=()=>{ const parts=b.dataset.msDone.split("|"), rid=parts[0], mid=parts[1]; const fr=findRockAnywhere(rid);
     if(fr){ const ms=(fr.r.milestones||[]).find(x=>x&&x.id===mid); if(ms){ ms.done=true;
@@ -15452,6 +15456,170 @@ $("#importFile").onchange=e=>{
 };
 
 /* ================= NAV / SHELL ================= */
+/* ===================== WINS & SHOUT-OUTS (staff recognition) — build 266 =====================
+   Company-wide recognition feed. A shout-out = one teammate recognizing another, tagged to a Core Value
+   (that tag is the point: it turns recognition into living Core-Values data for Quarterly Conversations). A
+   celebration = a team/company win. Both live in the COMPANY doc (data.kudos), written through mergeCompany so
+   concurrent shout-outs merge safely (never a lost write). Reactions (👏🎉🙌❤️) toggle your name per item.
+   The Wall is a company-only view, so the blink guard skips rebuilds on unrelated team writes. */
+const KUDOS_REACTS=["👏","🎉","🙌","❤️"];
+function coreValuesList(){ return ((data.vto&&data.vto.coreValues)||[]).filter(v=>String(v||"").trim()); }
+function kudosAll(){ return (data.kudos||[]).filter(Boolean).slice().sort((a,b)=>(b.at||0)-(a.at||0)); }
+function kudosWindowStart(){ return Date.now()-90*24*3600*1000; }   // rolling 90-day window for the heatmap
+function kudosAgo(ms){ const s=Math.max(0,(Date.now()-(ms||0))/1000); if(s<60)return"just now";
+  const m=s/60; if(m<60)return Math.floor(m)+"m ago"; const h=m/60; if(h<24)return Math.floor(h)+"h ago";
+  const d=h/24; if(d<7)return Math.floor(d)+"d ago"; try{ return new Date(ms).toLocaleDateString(); }catch(e){ return ""; } }
+function kudosCountFor(name, sinceMs){ if(!name) return 0; const since=sinceMs||0;
+  return kudosAll().filter(k=>k.kind!=="celebration" && (k.at||0)>=since && (k.to||[]).some(n=>sameName(n,name))).length; }
+// Give a shout-out: recognize one or more teammates, tagged to a Core Value.
+function giveKudos(toNames, value, note){
+  const from=myName(); if(!from){ setSync("Tell us who you are first — open Setup.",true); switchView("setup"); return; }
+  toNames=(toNames||[]).filter(n=>String(n||"").trim()); if(!toNames.length){ setSync("Pick at least one person to recognize.",true); return; }
+  const rec={id:uid(), kind:"shoutout", to:toNames.slice(), from, value:value||"", note:String(note||"").trim(), at:Date.now(), react:{}};
+  data.kudos=data.kudos||[]; data.kudos.unshift(rec);                                   // optimistic — show it instantly
+  mergeCompany(comp=>{ comp.kudos=comp.kudos||[]; if(!comp.kudos.some(x=>x&&x.id===rec.id)) comp.kudos.unshift(rec); kudosPrune(comp); });
+  closeSheet(); if(currentView==="wins") renderWins(); setSync("Shout-out sent 🎉");
+}
+// Post a celebration / win (team or company milestone). auto:true for system-generated (Rock done, quarter close).
+function postCelebration(note, opts){ opts=opts||{};
+  const from=opts.from||myName()||"Warriors Heart";
+  const rec={id:opts.id||uid(), kind:"celebration", to:opts.to||[], from, value:opts.value||"", note:String(note||"").trim(), at:Date.now(), react:{}, auto:!!opts.auto, ref:opts.ref||""};
+  data.kudos=data.kudos||[]; data.kudos.unshift(rec);
+  mergeCompany(comp=>{ comp.kudos=comp.kudos||[]; if(rec.ref && comp.kudos.some(x=>x&&x.ref===rec.ref)) return;   // dedupe auto-celebrations by ref
+    if(!comp.kudos.some(x=>x&&x.id===rec.id)) comp.kudos.unshift(rec); kudosPrune(comp); });
+  if(currentView==="wins") renderWins();
+}
+// Fire a one-time auto-celebration keyed by ref (e.g. "rock:<id>") — no dupes even across reloads/teammates.
+function autoCelebrate(ref, note, value){ if(!ref) return; if((data.kudos||[]).some(k=>k&&k.ref===ref)) return; postCelebration(note,{auto:true,ref:ref,value:value||""}); }
+// Called wherever a Rock's status is set — posts a one-time 🎉 the first time a (non-draft) Rock reaches Done.
+function celebrateRockDone(rec, draft){ if(draft||!rec||rec.status!=="done"||!rec.id) return;
+  autoCelebrate("rock:"+rec.id, `🎉 Rock completed — “${rec.title||"Rock"}”${rec.owner?" · "+rec.owner:""}`); }
+function toggleKudosReaction(id, emoji){ const me=myName(); if(!me){ setSync("Tell us who you are first — open Setup.",true); return; }
+  const flip=k=>{ if(!k) return; k.react=k.react||{}; const a=k.react[emoji]=k.react[emoji]||[]; const i=a.findIndex(n=>sameName(n,me)); if(i>=0) a.splice(i,1); else a.push(me); };
+  flip((data.kudos||[]).find(x=>x&&x.id===id));                                         // optimistic
+  mergeCompany(comp=>{ flip((comp.kudos||[]).find(x=>x&&x.id===id)); });
+  if(currentView==="wins") renderWins();
+}
+function canDeleteKudos(k){ if(!k) return false; return isAdmin() || (myName() && sameName(k.from,myName())); }
+function deleteKudos(id){ const k=(data.kudos||[]).find(x=>x&&x.id===id); if(!canDeleteKudos(k)) return;
+  if(!confirm("Remove this from the Wall?")) return;
+  data.kudos=(data.kudos||[]).filter(x=>!(x&&x.id===id));
+  mergeCompany(comp=>{ comp.kudos=(comp.kudos||[]).filter(x=>!(x&&x.id===id)); });
+  if(currentView==="wins") renderWins(); }
+function kudosPrune(comp){ // keep the doc small: drop items older than a year beyond the most recent 1000
+  if(!comp||!Array.isArray(comp.kudos)) return; const cut=Date.now()-365*24*3600*1000;
+  comp.kudos.sort((a,b)=>(b.at||0)-(a.at||0));
+  comp.kudos=comp.kudos.filter((k,i)=> i<1000 || (k&&(k.at||0)>=cut)).slice(0,2000); }
+// Composer: pick teammate(s) + a Core Value + a note.
+function openGiveKudos(){
+  const vals=coreValuesList();
+  const names=(data.people||[]).map(p=>p&&p.name).filter(Boolean).filter((n,i,a)=>a.indexOf(n)===i).sort((a,b)=>a.localeCompare(b));
+  openSheet(`<h2>👏 Give a Shout-Out</h2>
+    <div class="field"><label>Who are you recognizing?</label>
+      <input id="ko-search" placeholder="Type a name to add…" autocomplete="off">
+      <div id="ko-chips" class="ko-chips"></div>
+      <div id="ko-list" class="ko-list"></div></div>
+    <div class="field"><label>Which Core Value did they live? <small>(optional but encouraged)</small></label>
+      <div id="ko-vals" class="ko-vals">${vals.map(v=>`<button type="button" class="ko-val" data-val="${esc(v)}">${esc(v)}</button>`).join("")||'<span class="hint">Add your Core Values in Vision → V/TO to tag them here.</span>'}</div></div>
+    <div class="field"><label>What did they do?</label><textarea id="ko-note" rows="3" placeholder="Be specific — what did they do and why it mattered…"></textarea></div>
+    <div class="sheet-actions"><button class="btn ghost" id="ko-cancel">Cancel</button><button class="btn" id="ko-send">Send shout-out 🎉</button></div>`);
+  const picked=[]; let pickedVal="";
+  const chips=$("#ko-chips"), listEl=$("#ko-list"), search=$("#ko-search");
+  const drawChips=()=>{ chips.innerHTML=picked.map(n=>`<span class="ko-chip">${esc(n)} <button type="button" data-rm="${esc(n)}">✕</button></span>`).join("");
+    chips.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{ const i=picked.indexOf(b.dataset.rm); if(i>=0)picked.splice(i,1); drawChips(); drawList(); }); };
+  const drawList=()=>{ const q=(search.value||"").trim().toLowerCase();
+    const show=names.filter(n=>!picked.some(p=>sameName(p,n)) && (!q||n.toLowerCase().includes(q))).slice(0,40);
+    listEl.innerHTML=show.map(n=>`<button type="button" class="ko-person" data-add="${esc(n)}">${avatarHtml(n,26)}<span>${esc(n)}</span></button>`).join("")||'<span class="hint">No matches.</span>';
+    listEl.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{ if(!picked.some(p=>sameName(p,b.dataset.add))) picked.push(b.dataset.add); search.value=""; drawChips(); drawList(); }); };
+  search.oninput=drawList; drawChips(); drawList();
+  $("#ko-vals").querySelectorAll(".ko-val").forEach(b=>b.onclick=()=>{ const on=b.classList.contains("on");
+    $("#ko-vals").querySelectorAll(".ko-val").forEach(x=>x.classList.remove("on")); if(!on){ b.classList.add("on"); pickedVal=b.dataset.val; } else pickedVal=""; });
+  $("#ko-cancel").onclick=closeSheet;
+  $("#ko-send").onclick=()=>giveKudos(picked, pickedVal, $("#ko-note").value);
+}
+function openPostWin(){
+  openSheet(`<h2>🎉 Post a Win</h2>
+    <div class="hint" style="margin:0 2px 10px">Share a team or company win — a Rock crossed the line, a census goal hit, a tough week finished strong.</div>
+    <div class="field"><label>The win</label><textarea id="kw-note" rows="3" placeholder="e.g. Texas Clinical closed every chart on time this week 🙌"></textarea></div>
+    <div class="sheet-actions"><button class="btn ghost" id="kw-cancel">Cancel</button><button class="btn" id="kw-post">Post it 🎉</button></div>`);
+  $("#kw-cancel").onclick=closeSheet;
+  $("#kw-post").onclick=()=>{ const n=($("#kw-note").value||"").trim(); if(!n){ setSync("Add a few words about the win.",true); return; } postCelebration(n,{}); closeSheet(); if(currentView==="wins") renderWins(); setSync("Win posted 🎉"); };
+}
+function kudosCardHtml(k){ const mine=myName();
+  const reacts=KUDOS_REACTS.map(e=>{ const a=(k.react&&k.react[e])||[]; const on=mine&&a.some(n=>sameName(n,mine));
+    return `<button class="ko-react ${on?"on":""}" data-react="${k.id}" data-emoji="${e}" title="${a.map(esc).join(", ")}">${e}${a.length?` <b>${a.length}</b>`:""}</button>`; }).join("");
+  const del=canDeleteKudos(k)?`<button class="ko-del" data-del="${k.id}" title="Remove">✕</button>`:"";
+  if(k.kind==="celebration"){
+    return `<div class="ko-card ko-celebrate"><div class="ko-head"><span class="ko-cele-ic">🎉</span><div class="ko-meta"><b>${esc(k.from||"Warriors Heart")}</b> posted a win<span class="ko-time">${kudosAgo(k.at)}</span></div>${del}</div>
+      <div class="ko-note">${esc(k.note)}</div><div class="ko-reacts">${reacts}</div></div>`; }
+  const tos=(k.to||[]);
+  const faces=`<div class="ko-faces">${tos.slice(0,6).map(n=>avatarHtml(n,34)).join("")}</div>`;
+  const toText=tos.map(esc).join(", ");
+  return `<div class="ko-card"><div class="ko-head">${avatarHtml(k.from,30)}<div class="ko-meta"><b>${esc(k.from)}</b> recognized <b>${toText}</b><span class="ko-time">${kudosAgo(k.at)}</span></div>${del}</div>
+    <div class="ko-body">${faces}<div class="ko-right">${k.value?`<span class="ko-valtag">★ ${esc(k.value)}</span>`:""}<div class="ko-note">${esc(k.note)}</div></div></div>
+    <div class="ko-reacts">${reacts}</div></div>`;
+}
+function kudosHeatmapHtml(){ const vals=coreValuesList(); if(!vals.length) return "";
+  const since=kudosWindowStart(); const counts={}; vals.forEach(v=>counts[v]=0); let max=0, total=0;
+  kudosAll().forEach(k=>{ if(k.kind==="celebration"||!k.value||(k.at||0)<since) return; if(!(k.value in counts)) return; counts[k.value]++; total++; });
+  vals.forEach(v=>{ if(counts[v]>max) max=counts[v]; });
+  if(!total) return `<div class="ko-heat"><div class="ko-heat-h">Core Values lived — last 90 days</div><div class="hint" style="margin:2px">No value-tagged shout-outs yet. Tag a Core Value when you recognize someone and this fills in.</div></div>`;
+  return `<div class="ko-heat"><div class="ko-heat-h">Core Values lived — last 90 days <small>(${total} tagged)</small></div>
+    ${vals.map(v=>`<div class="ko-heat-row"><span class="ko-heat-lbl">${esc(v)}</span><span class="ko-heat-bar"><i style="width:${max?Math.round(counts[v]/max*100):0}%"></i></span><b>${counts[v]}</b></div>`).join("")}</div>`;
+}
+function ensureWinsCss(){ if($("#winsCss")) return; const s=document.createElement("style"); s.id="winsCss"; s.textContent=`
+  .wins-top{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 2px 14px}
+  .wins-top .btn{font-size:14px}
+  .ko-heat{background:var(--panel-2,var(--card));border:1px solid var(--line,var(--border));border-radius:12px;padding:12px 14px;margin:0 2px 16px}
+  .ko-heat-h{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:8px}
+  .ko-heat-h small{text-transform:none;letter-spacing:0;font-weight:600}
+  .ko-heat-row{display:flex;align-items:center;gap:10px;margin:5px 0;font-size:13px}
+  .ko-heat-lbl{flex:0 0 42%;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .ko-heat-bar{flex:1;height:9px;background:var(--line-2,rgba(128,128,128,.18));border-radius:6px;overflow:hidden}
+  .ko-heat-bar i{display:block;height:100%;background:var(--accent);border-radius:6px}
+  .ko-heat-row b{flex:0 0 auto;color:var(--accent);font-weight:800;min-width:18px;text-align:right}
+  .ko-card{background:var(--card);border:1px solid var(--line,var(--border));border-radius:14px;padding:13px 15px;margin:0 2px 12px}
+  .ko-celebrate{background:var(--accent-soft);border-color:var(--accent)}
+  .ko-head{display:flex;align-items:center;gap:10px}
+  .ko-meta{flex:1;font-size:13.5px;line-height:1.35} .ko-meta b{font-weight:800}
+  .ko-time{display:block;font-size:11px;color:var(--muted);font-weight:600;margin-top:1px}
+  .ko-cele-ic{font-size:22px}
+  .ko-body{display:flex;gap:12px;margin-top:9px}
+  .ko-faces{display:flex;flex-wrap:wrap;gap:4px;flex:0 0 auto;max-width:140px}
+  .ko-right{flex:1}
+  .ko-valtag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.3px;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent);border-radius:999px;padding:2px 9px;margin-bottom:5px}
+  .ko-note{font-size:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+  .ko-reacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .ko-react{font:inherit;font-size:14px;background:var(--panel-2,var(--card));border:1px solid var(--line,var(--border));border-radius:999px;padding:3px 10px;cursor:pointer;line-height:1.2}
+  .ko-react b{font-size:12px;color:var(--accent)} .ko-react.on{background:var(--accent-soft);border-color:var(--accent)}
+  .ko-del{margin-left:auto;border:none;background:transparent;color:var(--muted);font-size:15px;cursor:pointer;border-radius:7px;padding:2px 7px}
+  .ko-del:hover{color:#dc2626;background:var(--accent-soft)}
+  .ko-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+  .ko-chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;background:var(--accent-soft);border:1px solid var(--accent);border-radius:999px;padding:3px 10px}
+  .ko-chip button{border:none;background:transparent;cursor:pointer;color:var(--muted);font-size:13px}
+  .ko-list{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto;margin-top:8px;border:1px solid var(--line,var(--border));border-radius:10px;padding:5px}
+  .ko-person{display:flex;align-items:center;gap:9px;width:100%;text-align:left;font:inherit;font-size:14px;background:transparent;border:none;border-radius:8px;padding:5px 7px;cursor:pointer}
+  .ko-person:hover{background:var(--accent-soft)}
+  .ko-vals{display:flex;flex-wrap:wrap;gap:7px;margin-top:6px}
+  .ko-val{font:inherit;font-size:13px;font-weight:600;background:var(--panel-2,var(--card));border:1px solid var(--line,var(--border));border-radius:999px;padding:5px 12px;cursor:pointer}
+  .ko-val.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .ko-empty{text-align:center;color:var(--muted);padding:34px 16px}
+  .ko-empty .big{font-size:38px;display:block;margin-bottom:8px}`;
+  document.head.appendChild(s); }
+function renderWins(){ ensureWinsCss(); const wrap=$("#winsWrap"); if(!wrap) return;
+  const list=kudosAll();
+  wrap.innerHTML=`<div class="wins-top">
+      <button class="btn" id="wins-give">👏 Give a Shout-Out</button>
+      <button class="btn ghost" id="wins-win">🎉 Post a Win</button>
+    </div>
+    ${kudosHeatmapHtml()}
+    ${list.length? list.map(kudosCardHtml).join("")
+      : `<div class="ko-empty"><span class="big">🎉</span><b>No shout-outs yet.</b><br>Be the first — recognize a teammate for living one of our Core Values.</div>`}`;
+  { const b=$("#wins-give"); if(b) b.onclick=openGiveKudos; }
+  { const b=$("#wins-win"); if(b) b.onclick=openPostWin; }
+  wrap.querySelectorAll("[data-react]").forEach(b=>b.onclick=()=>toggleKudosReaction(b.dataset.react, b.dataset.emoji));
+  wrap.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>deleteKudos(b.dataset.del));
+}
 const TITLES={scorecard:["Scorecard","13-week measurables"],rocks:["Rocks","Quarterly SMART goals"],
   vision:["Vision","V/TO & Accountability"],proven:["Proven Process","The Warriors Way Home"],
   l10:["L10 Meeting","Level 10 weekly agenda"],
@@ -15465,6 +15633,7 @@ const TITLES={scorecard:["Scorecard","13-week measurables"],rocks:["Rocks","Quar
   evals:["Evaluations","Annual performance reviews"],
   recruiting:["Recruiting","Hiring pipeline & candidates"],
   guide:["Guide","How to use your Operating System"],
+  wins:["Wins & Shout-Outs","Recognition & celebrations"],
   pulse:["Meeting Pulse","Our company meeting rhythm"]};
 function refreshHeader(){ /* team name in sub of scorecard */ }
 // Top-right signed-in staff name (initials avatar + name). Runs from switchView, so it fills in as
@@ -15807,6 +15976,7 @@ function switchView(v){
                           :(v==="board")?(myName()?myName()+" · across all your teams":"across all your teams")  /* textContent — do NOT esc() */
                           :(v==="pulse")?"Company-wide · every L10, on time"
                           :(v==="guide")?"How we use this to run the company"
+                          :(v==="wins")?"Company-wide · recognition & celebrations"
                           :(v==="huddle")?((HUDDLE()||{}).name||"Huddle group")
                           :TEAM().name;
   renderTeamPicker();
@@ -15830,6 +16000,7 @@ function switchView(v){
   if(v==="evals") renderEvals();
   if(v==="recruiting") renderRecruiting();
   if(v==="guide") renderGuide();
+  if(v==="wins") renderWins();
   if(v==="pulse") renderPulse();
   if(v==="l10"||v==="huddle") startPresence(); else stopPresence();   // "who's here" bar — live on the L10 and Huddle views
   refreshNotes();
