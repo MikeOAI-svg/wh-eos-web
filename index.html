@@ -9873,6 +9873,16 @@ function myNotes(){
     out.push({ id:"eval:"+evNameKey(rn)+":"+r.nextDue+":"+tier, icon:d<0?"⚠️":"📝",
       title:"Annual evaluation "+(d<0?"OVERDUE":"due")+" — "+r.name,
       sub:"Performance review "+when+" · hire anniversary "+fmtShort(r.nextDue)+" · tap to evaluate", view:"evals" }); }); }
+  // Shout-outs you were tagged in (build 266) — the recognized person gets a bell badge + a one-time toast,
+  // and tapping it opens the Wins Wall. Limited to the last 14 days so the badge decays on its own (the Wall
+  // is the permanent record); never notifies you of your own shout-out.
+  (data.kudos||[]).forEach(k=>{ if(!k || k.kind==="celebration") return;
+    if((Date.now()-(k.at||0)) > 14*24*3600*1000) return;
+    if(sameName(k.from,me)) return;
+    if(!(k.to||[]).some(n=>sameName(n,me))) return;
+    out.push({id:"kudos:"+k.id, icon:"🎉", title:"You got a shout-out from "+(k.from||"a teammate"),
+      sub:(k.value?("★ "+k.value+" · "):"")+(k.note||"Tap to see it on the Wins Wall"), view:"wins"});
+  });
   return out;
 }
 function refreshNotes(){
