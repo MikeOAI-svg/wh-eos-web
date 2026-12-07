@@ -5406,7 +5406,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=268;
+const BUILD=271;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -7618,6 +7618,14 @@ async function sendBrandedInvite(email, meta){
   if(!r.ok) throw new Error(data.error||("Invite failed ("+r.status+")"));
   return data;
 }
+// One-line tail for an invite toast describing the OPTIONAL Slack DM (sent alongside the email when a Slack
+// bot token is configured in Netlify). Silent when Slack isn't set up at all, so nothing changes until then.
+function slackInviteNote(res){
+  const s=res&&res.slack; if(!s||s.reason==="not_configured") return "";
+  if(s.ok) return " + Slack DM";
+  if(s.reason==="no_slack_account") return " (not in Slack — email only)";
+  return " (Slack DM failed — email sent)";
+}
 function aiParseJSON(text){                    // model is told to return raw JSON; strip fences/prefix defensively
   let s=String(text||"").trim();
   const fence=s.match(/```(?:json)?\s*([\s\S]*?)```/i); if(fence) s=fence[1].trim();
@@ -8905,19 +8913,35 @@ function canSeeRatingsFor(person){
   if(isEvalAdmin()) return true;
   return peopleBelowMe(me).some(n=>sameName(n,person));
 }
-// Who may EDIT (rate) a person's PA: their DIRECT leader on the chart, plus HR/eval admins. People higher up
-// the branch can VIEW it (above) but not change it — "the leader owns the rating".
+// THE conductor of a person's Quarterly Conversation — the single source of truth for both "may rate" and
+// "may see the self side". Two ways to qualify:
+//  1) evalReportsOf — your direct reports PLUS anyone under a VACANT seat that rolls up to you (a Team-Lead
+//     seat is open → the director above conducts; a FILLED intermediate seat still owns its own people).
+//  2) The "qcbranch" DEPARTMENT-LEADER grant (a per-seat permission a Director can be given): its holder may
+//     conduct the QC for ANYONE below that seat, even past filled Team Leads. permScope("qcbranch") is exactly
+//     the seats at/below the seat(s) where I hold the grant, so it can't reach outside my own branch and a
+//     person BELOW me never inherits it (iHavePerm checks only the seats I personally occupy).
+function conductsQc(person){
+  const me=myName(); if(!me||!person||sameName(person,me)) return false;
+  if(evalReportsOf(me).some(n=>sameName(n,person))) return true;
+  if(iHavePerm("qcbranch")){ const scope=permScope("qcbranch"); if(seatsFor(person).some(s=>scope.has(s.id))) return true; }
+  return false;
+}
+// Who may EDIT (rate) a person's PA: the leader who CONDUCTS it (above), plus HR/eval admins. People higher up
+// the branch can VIEW it (canSeeRatingsFor) but not change it — "the leader owns the rating".
 function canRatePerson(person){
   const me=myName(); if(!me||!person||sameName(person,me)) return false;
   if(isEvalAdmin()) return true;
-  return directReportsOf(me).some(n=>sameName(n,person));
+  return conductsQc(person);
 }
-// A person's RAW SELF-ASSESSMENT is private — visible ONLY to that person and their DIRECT leader. Unlike the
-// official leader/final ratings (which cascade up the branch and are auditable by HR), the self-rating is NOT
-// shown to higher-ups, peers, or HR/admins who aren't the person's direct leader. (No isEvalAdmin override.)
+// A person's RAW SELF-ASSESSMENT + their pre-written conversation answers are private — visible ONLY to that
+// person and the leader who CONDUCTS their Quarterly Conversation (conductsQc). Unlike the official leader/final
+// ratings (which cascade all the way UP the branch and are auditable by HR), the self side is NOT shown to
+// higher-ups, peers, or HR/admins who aren't conducting it. (No isEvalAdmin override — an eval admin who isn't
+// the conductor still can't read the private self side.)
 function canSeeSelfAssessment(person){
   const me=myName(); if(!me||!person||sameName(person,me)) return false;
-  return directReportsOf(me).some(n=>sameName(n,person));
+  return conductsQc(person);
 }
 
 /* ===== Company Health access: Visionary + Integrator + the Integrator's directs ===== */
@@ -9208,7 +9232,7 @@ function renderAdmin(){
     const tm=(data.teams||[]).find(t=>teamRoster(t).some(x=>sameName(x,nm)));
     const orig=b.textContent; b.disabled=true; b.textContent="Sending…";
     sendBrandedInvite(email, {name:nm, teamName:(tm?tm.name:"")})
-      .then(()=>setSync(`✉️ Invite re-sent to ${email}.`))
+      .then(res=>setSync(`✉️ Invite re-sent to ${email}${slackInviteNote(res)}.`))
       .catch(err=>alert(`Couldn't send the invite to ${email}:\n\n${(err&&err.message)||err}`))
       .then(()=>{ b.disabled=false; b.textContent=orig; });
   });
@@ -9406,7 +9430,7 @@ function provisionLogin(email, meta){
     sec.auth().createUserWithEmailAndPassword(email,rnd)
       .catch(err=>{ if(err&&err.code==="auth/email-already-in-use"){ existed=true; return; } throw err; })
       .then(()=>{ try{ sec.auth().signOut(); }catch(e){} return sendBrandedInvite(email, meta); })   // our branded email + server-generated set-password link
-      .then(()=>resolve({created:!existed, existed}))
+      .then(res=>resolve({created:!existed, existed, invite:res}))
       .catch(err=>{ try{ sec.auth().signOut(); }catch(e){} reject(err); });
   });
 }
@@ -9553,8 +9577,8 @@ function addMemberWizard(){
     provisionLogin(email, {name, teamName:(t?t.name:"")}).then(r=>{
       closeSheet(); renderAdmin();
       setSync(r.existed
-        ? `Added ${name} · ${where}. ✉️ Sent ${email} a set-password link (they already had a login).`
-        : `Added ${name} · ${where}. ✉️ Invite sent to ${email} to set their password.`);
+        ? `Added ${name} · ${where}. ✉️ Sent ${email} a set-password link${slackInviteNote(r.invite)} (they already had a login).`
+        : `Added ${name} · ${where}. ✉️ Invite sent to ${email}${slackInviteNote(r.invite)} to set their password.`);
     }).catch(err=>{
       closeSheet(); renderAdmin();
       alert(`${name} was placed on the boards, but the invite email couldn't be sent:\n\n${provisionError(err)}\n\nTheir placement is saved. You can resend the invite from the Admin tab (▸ their row ▸ “Resend invite”), or create the login in the Firebase Console.`);
@@ -9856,9 +9880,10 @@ function myNotes(){
           teamId:t.id, view:"rocks", rockId:r.id});
     });
   });
-  // Quarterly Conversation reminders — for my direct reports (as supervisor) and my own (as report).
+  // Quarterly Conversation reminders — for everyone I conduct (direct reports + those under a vacant seat that
+  // rolls up to me, same evalReportsOf set as the permission/visibility gates) and my own (as report).
   const qq=curQuarter(), soonIso=isoAddDays(todayIso(),7);
-  directReportsOf(me).forEach(p=>{
+  evalReportsOf(me).forEach(p=>{
     const qc=((paRec(p,qq,false)||{}).qc)||{};
     if(qc.held || !qc.meetAt) return;
     const overdue=qc.meetAt<todayIso();
@@ -10787,6 +10812,7 @@ const PERM_DEFS=[
   {key:"work",   label:"Edit Rocks &amp; Scorecards",  hint:"Full edit of Rocks, Scorecard, To-Dos &amp; Issues for their team and every team below them — not just items they own."},
   {key:"chart",  label:"Edit the org chart",           hint:"Add, edit, move &amp; remove seats and people at their seat and below."},
   {key:"evals",  label:"Run evaluations (LMA)",        hint:"Opens the Evaluations tab so they can complete LMA performance reviews for their people."},
+  {key:"qcbranch",label:"Dept leader — conduct any QC below this seat", hint:"A department leader (e.g. a Director) can prepare, see the self-answers for, rate &amp; complete the Quarterly Conversation for <b>anyone below this seat</b> — not just direct reports, and even past a filled Team Lead. Scoped to this seat's own branch."},
   {key:"people", label:"Add &amp; onboard people",      hint:"Opens a trimmed Admin tab to add team members, place new sign-ins from the Waiting room, assign teams &amp; seats, and view access — <b>without</b> full admin (no V/TO, chart, storage or backups). For HR &amp; Executive Directors."},
   {key:"viewAll",label:"See every team",               hint:"View all teams' boards and the company Health dashboard, not just their own branch."},
   {key:"admin",  label:"Full admin",                   hint:"Complete access to everything, including Setup &amp; Admin. App-wide — use sparingly."}
@@ -10814,7 +10840,7 @@ function permScope(key){ const ids=new Set(); const me=myName(); if(!me) return 
 function canGrantPerms(){ return canEditChart(); }
 // …but the two most powerful, company-wide grants (Full admin, See every team — which crosses pillars)
 // stay LEADERSHIP-only, so a pillar leader can build their branch without being able to escalate anyone.
-function grantableKeys(){ return isLeadership() ? PERM_DEFS.map(p=>p.key) : ["work","chart","evals"]; }
+function grantableKeys(){ return isLeadership() ? PERM_DEFS.map(p=>p.key) : ["work","chart","evals","qcbranch"]; }
 function teamRecordForSeat(seatId){ return (data.teams||[]).find(t=>t.seatId===seatId)||null; }
 function suggestSeatForTeam(t){        // best-guess chart seat for an existing team, for the linking review
   const seats=data.accountability.seats||[];
@@ -14554,7 +14580,7 @@ function renderMyBoard(){
   const q=curQuarter();
   const mine=[]; (data.teams||[]).forEach(t=>(t.rocks||[]).forEach(r=>{ if(sameName(r.owner,me)) mine.push({t:t,r:r}); }));
   const st=rockStats(mine.map(x=>x.r));
-  const reports=directReportsOf(me);
+  const reports=evalReportsOf(me);   // people I conduct QCs for, incl. those under a vacant seat that rolls up to me
   const belowCount=reports.filter(p=>{ const rec=paRec(p,q,false); const shown=(rec&&rateDone(rec.final))?rec.final:(rec&&rec.sup);
     return rateDone(shown)&&belowBar(shown); }).length;
   const notRated=reports.filter(p=>{ const rec=paRec(p,q,false); const shown=(rec&&rateDone(rec.final))?rec.final:(rec&&rec.sup);
@@ -14874,7 +14900,7 @@ function renderPeople(){
   if(paReport){ renderPaReport(); return; }
   const q=paQuarter||curQuarter(), archived=(q!==curQuarter());
   const mine=paRec(me,q,false);
-  const reports=directReportsOf(me);
+  const reports=evalReportsOf(me);   // my direct reports PLUS anyone under a vacant seat that rolls up to me — the people I conduct QCs for
   const canReport=isEvalAdmin()||reports.length>0;
 
   // ── toolbar: jump to any quarter (archived conversations are read-only) + open the company report
@@ -15032,8 +15058,8 @@ function paRow(person,q){
   // their self-assessment right here (styled as "self") so you can see what they put without opening.
   const leaderRead=(r&&rateDone(r.final))?r.final:((r&&rateDone(r.sup))?r.sup:null);
   const selfDone=rateDone(r&&r.self), selfStarted=rateStarted(r&&r.self);
-  const seeSelf=canSeeSelfAssessment(person);        // only the DIRECT leader may see the raw self-rating
-  const preview=!leaderRead && selfStarted && seeSelf;   // no leader read yet → preview their self-ratings (direct leader only)
+  const seeSelf=canSeeSelfAssessment(person);        // only the leader who CONDUCTS this QC sees the raw self-rating (rolls up through vacant seats)
+  const preview=!leaderRead && selfStarted && seeSelf;   // no leader read yet → preview their self-ratings (conducting leader only)
   const shown=leaderRead||(preview?r.self:null);
   const low=!!leaderRead && belowBar(leaderRead);
   const cc=preview?"self-cell":"";
@@ -15078,7 +15104,7 @@ function renderPAWorksheet(){
     $("#pa-back").onclick=()=>{ paPerson=null; renderPeople(); }; return;
   }
   const canEdit=canRatePerson(person) && !archived;   // the DIRECT leader (or HR) edits the CURRENT quarter; past quarters are read-only for everyone
-  const seeSelf=canSeeSelfAssessment(person);   // the raw self-rating + the report's own written answers are private to the person + DIRECT leader (and HR)
+  const seeSelf=canSeeSelfAssessment(person);   // the raw self-rating + the report's own written answers are private to the person + the leader who conducts (rolls up through a vacant seat)
   const sqSelf=(r.selfQc)||{};                  // the report's pre-written answers to the conversation questions
   const selfAnsweredQc = seeSelf && (QC_QUESTIONS.some(([k])=>(sqSelf[k]||"").trim()) || (sqSelf.leaderAsk||"").trim());
   const directMgr=managerOf(person);
