@@ -1126,6 +1126,16 @@
     padding:14px 15px; font-size:16px; font-family:inherit; outline:none; margin-bottom:10px}
   .login-card input:focus{border-color:#ee6a1e}
   .login-card .btn{margin-top:4px; background:#ee6a1e}
+  /* Microsoft SSO — the primary, one-click way in (staff are already in their M365 account). */
+  .ms-btn{width:100%; display:flex; align-items:center; justify-content:center; gap:10px; margin:0 0 2px;
+    background:#fff; color:#2f2f2f; border:1px solid #d7dce3; border-radius:12px; padding:14px 15px;
+    font-size:15px; font-weight:700; font-family:inherit; cursor:pointer; transition:background .15s}
+  .ms-btn:hover{background:#eef1f5}
+  .ms-btn:disabled{opacity:.6; cursor:default}
+  .ms-btn svg{flex:none}
+  .lg-or{display:flex; align-items:center; gap:10px; width:100%; margin:18px 0 10px; color:#6b7180;
+    font-size:11px; font-weight:800; letter-spacing:2px; text-transform:uppercase}
+  .lg-or::before,.lg-or::after{content:""; flex:1; height:1px; background:#303643}
   .lg-link{background:none; border:none; color:#8b909d; font-size:13px; font-weight:700; cursor:pointer;
     margin-top:14px; font-family:inherit; text-decoration:underline}
   .lg-link:hover{color:#ee6a1e}
@@ -2004,9 +2014,11 @@
       <svg class="login-pulse" role="img" aria-label="HEART.OS" viewBox="0 0 120 60" style="width:130px;height:auto;overflow:visible;filter:drop-shadow(0 8px 24px rgba(216,94,22,.28))"><polyline points="6,34 46,34 58,34 68,13 82,51 94,34 114,34" fill="none" stroke="#ee6a1e" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <div class="login-word">HEART<span class="hl">.OS</span></div>
       <div class="login-tag">Warriors Heart</div>
+      <button class="ms-btn" id="lg-ms"><svg width="18" height="18" viewBox="0 0 23 23" aria-hidden="true"><rect x="1" y="1" width="10" height="10" fill="#f25022"/><rect x="12" y="1" width="10" height="10" fill="#7fba00"/><rect x="1" y="12" width="10" height="10" fill="#00a4ef"/><rect x="12" y="12" width="10" height="10" fill="#ffb900"/></svg> Sign in with Microsoft</button>
+      <div class="lg-or">or</div>
       <input id="lg-email" type="email" placeholder="Email" autocomplete="username" enterkeyhint="next">
       <input id="lg-pass" type="password" placeholder="Password" autocomplete="current-password" enterkeyhint="go">
-      <button class="btn wide" id="lg-go">Sign In</button>
+      <button class="btn wide" id="lg-go">Sign in with email</button>
       <button class="lg-link" id="lg-forgot">First time here, or forgot your password? Email me a sign-in link</button>
       <div class="lg-msg" id="lg-msg"></div>
     </div>
@@ -5406,7 +5418,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=271;
+const BUILD=273;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -7618,14 +7630,6 @@ async function sendBrandedInvite(email, meta){
   if(!r.ok) throw new Error(data.error||("Invite failed ("+r.status+")"));
   return data;
 }
-// One-line tail for an invite toast describing the OPTIONAL Slack DM (sent alongside the email when a Slack
-// bot token is configured in Netlify). Silent when Slack isn't set up at all, so nothing changes until then.
-function slackInviteNote(res){
-  const s=res&&res.slack; if(!s||s.reason==="not_configured") return "";
-  if(s.ok) return " + Slack DM";
-  if(s.reason==="no_slack_account") return " (not in Slack — email only)";
-  return " (Slack DM failed — email sent)";
-}
 function aiParseJSON(text){                    // model is told to return raw JSON; strip fences/prefix defensively
   let s=String(text||"").trim();
   const fence=s.match(/```(?:json)?\s*([\s\S]*?)```/i); if(fence) s=fence[1].trim();
@@ -9232,7 +9236,7 @@ function renderAdmin(){
     const tm=(data.teams||[]).find(t=>teamRoster(t).some(x=>sameName(x,nm)));
     const orig=b.textContent; b.disabled=true; b.textContent="Sending…";
     sendBrandedInvite(email, {name:nm, teamName:(tm?tm.name:"")})
-      .then(res=>setSync(`✉️ Invite re-sent to ${email}${slackInviteNote(res)}.`))
+      .then(()=>setSync(`✉️ Invite re-sent to ${email}.`))
       .catch(err=>alert(`Couldn't send the invite to ${email}:\n\n${(err&&err.message)||err}`))
       .then(()=>{ b.disabled=false; b.textContent=orig; });
   });
@@ -9430,7 +9434,7 @@ function provisionLogin(email, meta){
     sec.auth().createUserWithEmailAndPassword(email,rnd)
       .catch(err=>{ if(err&&err.code==="auth/email-already-in-use"){ existed=true; return; } throw err; })
       .then(()=>{ try{ sec.auth().signOut(); }catch(e){} return sendBrandedInvite(email, meta); })   // our branded email + server-generated set-password link
-      .then(res=>resolve({created:!existed, existed, invite:res}))
+      .then(()=>resolve({created:!existed, existed}))
       .catch(err=>{ try{ sec.auth().signOut(); }catch(e){} reject(err); });
   });
 }
@@ -9577,8 +9581,8 @@ function addMemberWizard(){
     provisionLogin(email, {name, teamName:(t?t.name:"")}).then(r=>{
       closeSheet(); renderAdmin();
       setSync(r.existed
-        ? `Added ${name} · ${where}. ✉️ Sent ${email} a set-password link${slackInviteNote(r.invite)} (they already had a login).`
-        : `Added ${name} · ${where}. ✉️ Invite sent to ${email}${slackInviteNote(r.invite)} to set their password.`);
+        ? `Added ${name} · ${where}. ✉️ Sent ${email} a set-password link (they already had a login).`
+        : `Added ${name} · ${where}. ✉️ Invite sent to ${email} to set their password.`);
     }).catch(err=>{
       closeSheet(); renderAdmin();
       alert(`${name} was placed on the boards, but the invite email couldn't be sent:\n\n${provisionError(err)}\n\nTheir placement is saved. You can resend the invite from the Admin tab (▸ their row ▸ “Resend invite”), or create the login in the Firebase Console.`);
@@ -16410,6 +16414,45 @@ function doLogin(){
     .catch(e=>lgMsg(authError(e)));
 }
 $("#lg-go").onclick=doLogin;
+// ===== Sign in with Microsoft (primary) — one click, no password, no email link, no reset. =====
+// Warriors Heart runs on Microsoft 365, so nearly everyone is already signed into their work account; this
+// turns login into a single tap and sidesteps the quarantined-email / 1-hour-link pain entirely. Any Firebase
+// sign-in (Microsoft OR email+password) ends up in the SAME onAuthStateChanged path below, and the app matches
+// a person by their EMAIL — so a Microsoft sign-in needs no other change to how someone's board/seat is found.
+// Inert until an admin switches the Microsoft provider on in the Firebase console (until then it returns a
+// clear "not switched on yet" message). See the setup steps handed to IT.
+function msAuthError(e){ const c=(e&&e.code)||"", m=(e&&e.message)||"";
+  if(c.indexOf("operation-not-allowed")>=0) return "Microsoft sign-in isn't switched on yet — your admin is finishing setup. Use your email & password for now.";
+  if(c.indexOf("unauthorized-domain")>=0) return "This site isn't authorized for Microsoft sign-in yet — tell your admin.";
+  if(c.indexOf("account-exists-with-different-credential")>=0) return "You already have a HEART.OS login with this email — sign in with your email & password just below this once (your admin can then link Microsoft).";
+  if(c.indexOf("popup-closed-by-user")>=0 || c.indexOf("cancelled-popup-request")>=0) return "";
+  if(c.indexOf("network")>=0) return "Couldn't reach Microsoft — check your connection and try again.";
+  return m||"Microsoft sign-in didn't finish — please try again.";
+}
+function doMicrosoftLogin(){
+  if(typeof firebase==="undefined" || !firebase.auth){ lgMsg("Sign-in isn't ready — reload the page."); return; }
+  let provider;
+  try{ provider=new firebase.auth.OAuthProvider("microsoft.com"); }
+  catch(e){ lgMsg("Microsoft sign-in isn't available here."); return; }
+  provider.setCustomParameters({ prompt:"select_account" });   // let them pick which Microsoft account, in case several are signed in
+  const auth=firebase.auth(), btn=$("#lg-ms");
+  if(btn) btn.disabled=true;
+  lgMsg("Opening Microsoft sign-in…",true);
+  auth.signInWithPopup(provider)
+    .then(()=>{ lgMsg(""); })   // onAuthStateChanged takes it from here
+    .catch(e=>{ const c=(e&&e.code)||"";
+      // Popups get blocked on lots of phones/locked-down browsers — fall back to a full-page redirect.
+      if(c.indexOf("popup-blocked")>=0 || c.indexOf("operation-not-supported-in-this-environment")>=0 || c.indexOf("web-storage-unsupported")>=0){
+        try{ auth.signInWithRedirect(provider); return; }catch(_){ }
+      }
+      lgMsg(msAuthError(e));
+    })
+    .finally(()=>{ if(btn) btn.disabled=false; });
+}
+{ const mb=$("#lg-ms"); if(mb) mb.onclick=doMicrosoftLogin; }
+// If we came back from a redirect sign-in (the popup fallback), surface any error; success flows through
+// onAuthStateChanged automatically.
+try{ firebase.auth().getRedirectResult().catch(e=>{ const msg=msAuthError(e); if(msg) lgMsg(msg); }); }catch(e){}
 $("#lg-pass").onkeydown=e=>{ if(e.key==="Enter") doLogin(); };
 $("#lg-email").onkeydown=e=>{ if(e.key==="Enter") $("#lg-pass").focus(); };
 // Self-service "email me a sign-in link". Routes through our OWN branded endpoint (Resend) instead of

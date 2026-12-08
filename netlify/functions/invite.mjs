@@ -12,9 +12,6 @@
 //   RESEND_API_KEY            a Resend API key, sending from a verified Warriors Heart domain
 //   INVITE_FROM              e.g.  Warriors Heart <noreply@mail.warriorsheart.com>   (a verified sender)
 //   APP_URL                  where they land after setting their password (default warriorsos.netlify.app)
-//   SLACK_BOT_TOKEN          (OPTIONAL) a Slack bot token (xoxb-…) with scopes chat:write + users:read.email.
-//                            When set, the invite is ALSO DM'd to the person's Slack (matched by email),
-//                            in addition to the email. Leave unset and nothing changes — email only.
 import { createRemoteJWKSet, jwtVerify, importPKCS8, SignJWT } from "jose";
 
 const PROJECT_ID = "wh-operating-system";
@@ -164,44 +161,6 @@ async function sendEmail(to, name, link, inviter, team){
   return d.id;
 }
 
-// Slack mrkdwn body — the same set-password link, delivered as a DM. Slack's own link format is <url|text>.
-function slackText(name, link, inviter, team){
-  const who = name ? (", " + name) : "";
-  const by = inviter ? (" by " + inviter) : "";
-  const onTeam = team ? (" on *" + team + "*") : "";
-  const host = APP_URL.replace(/^https?:\/\//, "");
-  return `:wave: *Welcome to HEART.OS*${who} — Warriors Heart's operating system.\n` +
-    `You've been added${onTeam}${by}. Set your password to sign in and you'll see your Rocks, your numbers, your to-dos, and your team's weekly meeting:\n\n` +
-    `<${link}|:key: Set your password →>\n\n` +
-    `_For your security this link is good for 1 hour. If it's expired when you open it, go to <${APP_URL}/?setup|${host}/?setup> and we'll send a fresh one in seconds._`;
-}
-
-// DM the invite to the person's Slack account, matched by email. BEST-EFFORT and fully additive: it never
-// throws into the email path — a missing token, a person who isn't in Slack, or a Slack API hiccup just comes
-// back as {ok:false, reason} so the admin UI can say "emailed (not in Slack)". Secret lives only in Netlify env:
-//   SLACK_BOT_TOKEN   a Slack app bot token (xoxb-…) with scopes  chat:write  and  users:read.email
-async function sendSlack(email, name, link, inviter, team){
-  const tok = process.env.SLACK_BOT_TOKEN;
-  if(!tok) return { ok: false, reason: "not_configured" };
-  const auth = { authorization: "Bearer " + tok };
-  try{
-    // 1) email → Slack user id (needs users:read.email)
-    const lr = await fetch("https://slack.com/api/users.lookupByEmail?email=" + encodeURIComponent(email), { headers: auth });
-    const ld = await lr.json().catch(() => ({}));
-    if(!ld.ok){ return { ok: false, reason: ld.error === "users_not_found" ? "no_slack_account" : ("lookup:" + (ld.error || lr.status)) }; }
-    const userId = ld.user && ld.user.id;
-    if(!userId) return { ok: false, reason: "no_user_id" };
-    // 2) DM them (channel = user id opens the IM automatically for a bot with chat:write)
-    const mr = await fetch("https://slack.com/api/chat.postMessage", {
-      method: "POST", headers: { ...auth, "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ channel: userId, text: slackText(name, link, inviter, team), unfurl_links: false, unfurl_media: false })
-    });
-    const md = await mr.json().catch(() => ({}));
-    if(!md.ok) return { ok: false, reason: "post:" + (md.error || mr.status) };
-    return { ok: true, ts: md.ts };
-  }catch(e){ return { ok: false, reason: "error:" + (e && e.message ? e.message : "unknown") }; }
-}
-
 export async function handler(event){
   if(event.httpMethod !== "POST") return json(405, { error: "Method not allowed" });
 
@@ -240,8 +199,7 @@ export async function handler(event){
       throw e;
     }
     const id = await sendEmail(email, name, link, inviter, team);
-    const slack = await sendSlack(email, name, link, inviter, team);   // additive, best-effort — never blocks the email
-    return json(200, { ok: true, id, slack });
+    return json(200, { ok: true, id });
   }catch(e){
     console.error("invite failed", e && e.message);
     return json(502, { error: "Couldn't send the invite — " + (e && e.message ? e.message : "please try again.") });
