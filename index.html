@@ -5418,7 +5418,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=275;
+const BUILD=277;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -7625,7 +7625,7 @@ async function sendBrandedInvite(email, meta){
   const token=await u.getIdToken();
   const r=await fetch("/.netlify/functions/invite",{ method:"POST",
     headers:{ "content-type":"application/json", "authorization":"Bearer "+token },
-    body:JSON.stringify({ email, name:(meta&&meta.name)||"", teamName:(meta&&meta.teamName)||"", inviterName:myName()||"" }) });
+    body:JSON.stringify({ email, name:(meta&&meta.name)||"", teamName:(meta&&meta.teamName)||"", inviterName:myName()||"", mode:(meta&&meta.mode)||"password" }) });
   const data=await r.json().catch(()=>({error:"Unexpected response from the invite service."}));
   if(!r.ok) throw new Error(data.error||("Invite failed ("+r.status+")"));
   return data;
@@ -9136,7 +9136,7 @@ function renderAdmin(){
         <button class="btn ghost sm" data-set-photo="${esc(n)}">${hasPhoto?"Change photo":"Add photo"}</button>
         ${hasPhoto?`<button class="btn ghost sm" data-rm-photo="${esc(n)}">Remove photo</button>`:""}
         <button class="btn ghost sm" data-assign-teams="${esc(n)}">Assign teams</button>
-        ${cem?`<button class="btn ghost sm" data-resend-invite="${esc(cem)}" data-resend-name="${esc(n)}">Resend invite</button>`:""}
+        ${cem?`<button class="btn ghost sm" data-resend-invite="${esc(cem)}" data-resend-name="${esc(n)}" title="Only for someone without a Warriors Heart Microsoft account — everyone else just taps “Sign in with Microsoft.”">Email password link</button>`:""}
         ${isAdm&&!isOwn?`<button class="btn ghost sm" data-revoke-admin="${esc(cem)}">Remove admin</button>`:""}
         <button class="btn ghost sm" data-rename-person="${esc(n)}">Rename</button>
         <button class="btn danger sm" data-del-person="${esc(n)}" ${me?"disabled title='You cannot delete yourself'":""}>Delete</button>
@@ -9236,7 +9236,7 @@ function renderAdmin(){
     const tm=(data.teams||[]).find(t=>teamRoster(t).some(x=>sameName(x,nm)));
     const orig=b.textContent; b.disabled=true; b.textContent="Sending…";
     sendBrandedInvite(email, {name:nm, teamName:(tm?tm.name:"")})
-      .then(()=>setSync(`✉️ Invite re-sent to ${email}.`))
+      .then(()=>setSync(`✉️ Password setup link sent to ${email}.`))
       .catch(err=>alert(`Couldn't send the invite to ${email}:\n\n${(err&&err.message)||err}`))
       .then(()=>{ b.disabled=false; b.textContent=orig; });
   });
@@ -9513,7 +9513,7 @@ function addMemberWizard(){
     return `<option value="${s.id}">${esc(s.role||"Untitled seat")}${occ.length?" — "+esc(occ.join(", ")):" — open"}</option>`; }).join("");
   const teamOpts=(data.teams||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join("");
   openSheet(`<h2>Add a team member</h2>
-    <div class="hint" style="margin:-4px 2px 12px">Place them on the boards <b>and</b> create their sign-in — no Firebase console needed. They land already on their team, in their seat, with the permission you pick, and get an email to set their own password.</div>
+    <div class="hint" style="margin:-4px 2px 12px">Place them on the boards — on their team, in their seat, with the permission you pick. We'll email them a branded welcome with one-tap sign-in: they just tap <b>Sign in with Microsoft</b> with their Warriors Heart account — no password to set.</div>
     <div class="field"><label>Full name</label><input id="am-name" placeholder="e.g. Jane Doe" autocomplete="off"></div>
     <div class="field"><label>Work email <small>— the address they'll sign in with</small></label><input id="am-email" type="email" placeholder="jane@warriorsheart.com" autocomplete="off"></div>
     <div class="field"><label>Seat on the Accountability Chart</label>
@@ -9530,8 +9530,8 @@ function addMemberWizard(){
         ${isAdmin()?`<button type="button" class="onb-seat" data-role="admin" style="width:100%;text-align:left"><b>Admin</b> <small style="color:var(--muted)">— full access: the Admin tab, plus edits every team &amp; the company V/TO / chart</small></button>`:""}
       </div></div>
     <label style="display:flex;gap:9px;align-items:flex-start;margin:2px 2px 4px;font-size:13px;line-height:1.45;cursor:pointer">
-      <input type="checkbox" id="am-makelogin" checked style="margin-top:2px;flex:0 0 auto">
-      <span>Create their sign-in now &amp; email them a link to set their password <small style="color:var(--muted)">(uncheck if they already have a login)</small></span></label>
+      <input type="checkbox" id="am-makelogin" style="margin-top:2px;flex:0 0 auto">
+      <span>This person has <b>no</b> Warriors Heart Microsoft account — email them a password setup link instead <small style="color:var(--muted)">(most people won't need this — they just tap “Sign in with Microsoft”)</small></span></label>
     <div class="sheet-actions"><button class="btn ghost" id="am-cancel">Cancel</button><button class="btn" id="am-add">Add member</button></div>`);
   let role="member";
   document.querySelectorAll("#am-role [data-role]").forEach(b=>b.onclick=()=>{
@@ -9574,18 +9574,30 @@ function addMemberWizard(){
     save(true);
     const where=`${t?t.name:""} · ${permLabel}`;
     const makeLogin=$("#am-makelogin")?$("#am-makelogin").checked:false;
-    if(!makeLogin){ closeSheet(); renderAdmin();
-      setSync(`Added ${name} · ${where}. Create their login in Firebase so they can sign in.`); return; }
-    const btn=$("#am-add"); if(btn){ btn.disabled=true; btn.textContent="Sending invite…"; }
-    const ca=$("#am-cancel"); if(ca) ca.disabled=true;
+    const btn=$("#am-add"), ca=$("#am-cancel");
+    if(btn){ btn.disabled=true; btn.textContent="Sending…"; } if(ca) ca.disabled=true;
+    if(!makeLogin){
+      // DEFAULT — Microsoft teammate: send a branded WELCOME email (no password account; their Firebase login
+      // is created on first Microsoft sign-in, and the app matches them by this email to the seat/team above).
+      sendBrandedInvite(email, {mode:"microsoft", name, teamName:(t?t.name:"")}).then(()=>{
+        closeSheet(); renderAdmin();
+        setSync(`Added ${name} · ${where}. ✉️ Welcome email sent to ${email} — they open the app and tap “Sign in with Microsoft”.`);
+      }).catch(err=>{
+        closeSheet(); renderAdmin();
+        setSync(`Added ${name} · ${where}. (Couldn't email the welcome — just tell them to go to warriorsos.netlify.app and tap “Sign in with Microsoft”.)`, true);
+      });
+      return;
+    }
+    // FALLBACK — no Microsoft account: create a password login + send the set-password email.
+    if(btn) btn.textContent="Sending invite…";
     provisionLogin(email, {name, teamName:(t?t.name:"")}).then(r=>{
       closeSheet(); renderAdmin();
       setSync(r.existed
         ? `Added ${name} · ${where}. ✉️ Sent ${email} a set-password link (they already had a login).`
-        : `Added ${name} · ${where}. ✉️ Invite sent to ${email} to set their password.`);
+        : `Added ${name} · ${where}. ✉️ Password setup link sent to ${email}.`);
     }).catch(err=>{
       closeSheet(); renderAdmin();
-      alert(`${name} was placed on the boards, but the invite email couldn't be sent:\n\n${provisionError(err)}\n\nTheir placement is saved. You can resend the invite from the Admin tab (▸ their row ▸ “Resend invite”), or create the login in the Firebase Console.`);
+      alert(`${name} was placed on the boards, but the password-link email couldn't be sent:\n\n${provisionError(err)}\n\nTheir placement is saved. If they have a Warriors Heart Microsoft account they can just tap “Sign in with Microsoft” — no email needed. Otherwise retry from the Admin tab (▸ their row ▸ “Email password link”).`);
     });
   };
 }

@@ -124,7 +124,7 @@ function inviteHtml(name, link, inviter, team){
   const who = esc(name) || "there";
   const by = inviter ? ` by ${esc(inviter)}` : "";
   const onTeam = team ? ` on <b>${esc(team)}</b>` : "";
-  return `<!doctype html><html><body style="margin:0;background:#f4f1ea;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1917">
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f4f1ea;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1917">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ea;padding:28px 12px">
     <tr><td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e7e2d8">
@@ -161,6 +161,53 @@ async function sendEmail(to, name, link, inviter, team){
   return d.id;
 }
 
+// Welcome email for a teammate who signs in with Microsoft — no password to set, no link to expire. It just
+// tells them how to get in: open HEART.OS and tap "Sign in with Microsoft". Same branding as the invite above.
+function welcomeHtml(name, inviter, team){
+  const who = esc(name) || "there";
+  const by = inviter ? ` by ${esc(inviter)}` : "";
+  const onTeam = team ? ` on <b>${esc(team)}</b>` : "";
+  const host = esc(APP_URL.replace(/^https?:\/\//, ""));
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f4f1ea;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c1917">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ea;padding:28px 12px">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e7e2d8">
+        <tr><td style="background:#121212;padding:22px 28px">
+          <div style="font-size:20px;font-weight:800;letter-spacing:.5px;color:#fff">HEART<span style="color:#d85e16">.OS</span></div>
+          <div style="font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#9b9b9b;margin-top:2px">Warriors Heart</div>
+        </td></tr>
+        <tr><td style="padding:30px 28px 10px">
+          <h1 style="margin:0 0 10px;font-size:20px;line-height:1.3">Welcome${who === "there" ? "" : ", " + who}.</h1>
+          <p style="margin:0 0 16px;font-size:15px;line-height:1.55;color:#44403c">You've been added${onTeam} in <b>HEART.OS</b>, Warriors Heart's operating system${by}. This is where you'll see your Rocks, your numbers, your to-dos, and your team's weekly meeting.</p>
+          <p style="margin:0 0 10px;font-size:15px;line-height:1.55;color:#1c1917;font-weight:700">Signing in takes one tap — no password to set up:</p>
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px"><tr><td style="font-size:14px;line-height:1.8;color:#44403c">
+            1&nbsp;&nbsp;Open HEART.OS (button below)<br>
+            2&nbsp;&nbsp;Tap <b>“Sign in with Microsoft”</b><br>
+            3&nbsp;&nbsp;Use your Warriors Heart account — you're in.
+          </td></tr></table>
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:2px 0 18px"><tr><td style="border-radius:10px;background:#d85e16">
+            <a href="${esc(APP_URL)}" style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:700;color:#fff;text-decoration:none;border-radius:10px">Open HEART.OS →</a>
+          </td></tr></table>
+          <p style="margin:0 0 12px;font-size:12.5px;line-height:1.5;color:#78716c">If the button doesn't work, go to <a href="${esc(APP_URL)}" style="color:#b4530f">${host}</a> and tap “Sign in with Microsoft”.</p>
+          <p style="margin:0;font-size:12px;line-height:1.5;color:#a8a29e">No account setup needed — your Warriors Heart Microsoft login is all it takes.</p>
+        </td></tr>
+        <tr><td style="padding:16px 28px 26px;border-top:1px solid #efeae0"><div style="font-size:11px;color:#a8a29e">Warriors Heart · HEART.OS</div></td></tr>
+      </table>
+    </td></tr>
+  </table></body></html>`;
+}
+async function sendWelcomeEmail(to, name, inviter, team){
+  const from = process.env.INVITE_FROM;
+  if(!process.env.RESEND_API_KEY || !from) throw new Error("Email sending isn't configured (RESEND_API_KEY / INVITE_FROM).");
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST", headers: { authorization: "Bearer " + process.env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ from, to: [to], subject: "Welcome to HEART.OS — here's how to sign in", html: welcomeHtml(name, inviter, team) })
+  });
+  const d = await r.json().catch(() => ({}));
+  if(!r.ok) throw new Error((d && (d.message || (d.error && d.error.message))) || ("Email send failed (" + r.status + ")"));
+  return d.id;
+}
+
 export async function handler(event){
   if(event.httpMethod !== "POST") return json(405, { error: "Method not allowed" });
 
@@ -187,8 +234,17 @@ export async function handler(event){
   const inviter = String(body.inviterName || "").slice(0, 120);
   const team = String(body.teamName || "").slice(0, 120);
   if(!email || email.indexOf("@") < 1) return json(400, { error: "A valid email is required." });
+  const mode = String(body.mode || "password");
 
-  // 4) Generate the set-password link (service account) and send our own branded email (Resend).
+  // 4a) Microsoft teammate: no password to set — send a branded welcome telling them to tap "Sign in with
+  // Microsoft". No service account / reset link needed; their Firebase account is created on first sign-in.
+  if(mode === "microsoft"){
+    try{ const id = await sendWelcomeEmail(email, name, inviter, team); return json(200, { ok: true, id, mode: "microsoft" }); }
+    catch(e){ console.error("welcome email failed", e && e.message);
+      return json(502, { error: "Couldn't send the welcome email — " + (e && e.message ? e.message : "please try again.") }); }
+  }
+
+  // 4b) No Microsoft account (fallback): mint the set-password link (service account) and send the branded invite.
   try{
     const accessToken = await getAccessToken();
     let link;
