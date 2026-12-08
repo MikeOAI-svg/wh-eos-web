@@ -5418,7 +5418,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=274;
+const BUILD=275;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -16410,7 +16410,17 @@ function doLogin(){
   if(!em||!pw){ lgMsg("Enter your email and password."); return; }
   lgMsg("Signing in…",true);
   firebase.auth().signInWithEmailAndPassword(em,pw)
-    .then(()=>{ lgMsg(""); $("#lg-pass").value=""; })
+    .then(cred=>{
+      $("#lg-pass").value="";
+      // If a Microsoft sign-in was waiting to be linked to this account (same email, password already set),
+      // attach it now — so from next time on the Microsoft button signs them straight in.
+      if(_pendingMsCred && cred && cred.user && em.toLowerCase()===(_pendingMsEmail||"").toLowerCase()){
+        return cred.user.linkWithCredential(_pendingMsCred)
+          .then(()=>{ _pendingMsCred=null; _pendingMsEmail=""; lgMsg("Microsoft connected — next time just tap “Sign in with Microsoft.”",true); })
+          .catch(()=>{ _pendingMsCred=null; _pendingMsEmail=""; lgMsg(""); });   // link failed, but they're signed in anyway
+      }
+      lgMsg("");
+    })
     .catch(e=>lgMsg(authError(e)));
 }
 $("#lg-go").onclick=doLogin;
@@ -16428,6 +16438,28 @@ function msAuthError(e){ const c=(e&&e.code)||"", m=(e&&e.message)||"";
   if(c.indexOf("popup-closed-by-user")>=0 || c.indexOf("cancelled-popup-request")>=0) return "";
   if(c.indexOf("network")>=0) return "Couldn't reach Microsoft — check your connection and try again.";
   return m||"Microsoft sign-in didn't finish — please try again.";
+}
+// Microsoft authenticated fine, but this email ALREADY has a password login and this project doesn't auto-link
+// providers. We capture the pending Microsoft credential here, ask for the password once, and doLogin() links
+// them (user.linkWithCredential) — a one-time step per existing account, after which Microsoft is one tap.
+// (New staff with no prior password account never hit this.)
+let _pendingMsCred=null, _pendingMsEmail="";
+function pendingCredFromError(e){
+  try{ if(e&&e.credential) return e.credential; }catch(_){}
+  try{ const P=firebase.auth&&firebase.auth.OAuthProvider; if(P&&P.credentialFromError) return P.credentialFromError(e); }catch(_){}
+  return null;
+}
+function handleMsAccountExists(auth, e){
+  const cred=pendingCredFromError(e), email=(e&&(e.email||(e.customData&&e.customData.email)))||"";
+  if(!cred||!email){ lgMsg("You already have a login with this email — sign in with your email & password below this once."); return; }
+  _pendingMsCred=cred; _pendingMsEmail=email;
+  const ef=$("#lg-email"); if(ef) ef.value=email;
+  const askPw=()=>{ const pf=$("#lg-pass"); if(pf) pf.focus();
+    lgMsg("Almost there — this account already has a password. Enter it just below this once and we'll connect Microsoft so it's one tap from now on.",true); };
+  try{ auth.fetchSignInMethodsForEmail(email).then(methods=>{
+      if(methods && methods.indexOf("password")>=0) askPw();
+      else lgMsg("This email already signs in another way — use that method once and Microsoft will connect.");
+    }).catch(askPw); }catch(_){ askPw(); }
 }
 // Our Azure app registration is SINGLE-TENANT (Warriors Heart only), so Microsoft refuses the generic
 // /common endpoint Firebase uses by default (AADSTS50194). Passing our tenant id sends auth straight to the
@@ -16450,6 +16482,7 @@ function doMicrosoftLogin(){
       if(c.indexOf("popup-blocked")>=0 || c.indexOf("operation-not-supported-in-this-environment")>=0 || c.indexOf("web-storage-unsupported")>=0){
         try{ auth.signInWithRedirect(provider); return; }catch(_){ }
       }
+      if(c.indexOf("account-exists-with-different-credential")>=0){ handleMsAccountExists(auth, e); return; }
       lgMsg(msAuthError(e));
     })
     .finally(()=>{ if(btn) btn.disabled=false; });
@@ -16457,7 +16490,9 @@ function doMicrosoftLogin(){
 { const mb=$("#lg-ms"); if(mb) mb.onclick=doMicrosoftLogin; }
 // If we came back from a redirect sign-in (the popup fallback), surface any error; success flows through
 // onAuthStateChanged automatically.
-try{ firebase.auth().getRedirectResult().catch(e=>{ const msg=msAuthError(e); if(msg) lgMsg(msg); }); }catch(e){}
+try{ firebase.auth().getRedirectResult().catch(e=>{ const c=(e&&e.code)||"";
+  if(c.indexOf("account-exists-with-different-credential")>=0){ handleMsAccountExists(firebase.auth(), e); return; }
+  const msg=msAuthError(e); if(msg) lgMsg(msg); }); }catch(e){}
 $("#lg-pass").onkeydown=e=>{ if(e.key==="Enter") doLogin(); };
 $("#lg-email").onkeydown=e=>{ if(e.key==="Enter") $("#lg-pass").focus(); };
 // Self-service "email me a sign-in link". Routes through our OWN branded endpoint (Resend) instead of
