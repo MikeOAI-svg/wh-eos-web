@@ -5418,7 +5418,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=273;
+const BUILD=274;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -16429,12 +16429,17 @@ function msAuthError(e){ const c=(e&&e.code)||"", m=(e&&e.message)||"";
   if(c.indexOf("network")>=0) return "Couldn't reach Microsoft — check your connection and try again.";
   return m||"Microsoft sign-in didn't finish — please try again.";
 }
+// Our Azure app registration is SINGLE-TENANT (Warriors Heart only), so Microsoft refuses the generic
+// /common endpoint Firebase uses by default (AADSTS50194). Passing our tenant id sends auth straight to the
+// Warriors Heart directory's tenant-specific endpoint — which also means the button jumps right to the WH
+// sign-in. The tenant id is an identifier, not a secret, so it's fine in the client.
+const MS_TENANT="70b2b9d9-51e5-4fe8-b0ab-8e2d5700cf83";
 function doMicrosoftLogin(){
   if(typeof firebase==="undefined" || !firebase.auth){ lgMsg("Sign-in isn't ready — reload the page."); return; }
   let provider;
   try{ provider=new firebase.auth.OAuthProvider("microsoft.com"); }
   catch(e){ lgMsg("Microsoft sign-in isn't available here."); return; }
-  provider.setCustomParameters({ prompt:"select_account" });   // let them pick which Microsoft account, in case several are signed in
+  provider.setCustomParameters({ prompt:"select_account", tenant:MS_TENANT });   // tenant → the WH-only endpoint (fixes AADSTS50194); prompt → let them pick which account if several are signed in
   const auth=firebase.auth(), btn=$("#lg-ms");
   if(btn) btn.disabled=true;
   lgMsg("Opening Microsoft sign-in…",true);
