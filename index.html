@@ -5429,7 +5429,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=279;
+const BUILD=280;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6256,9 +6256,19 @@ function adoptMulti(){
   // byte-identical — a single-team view (L10 / Scorecard / Lists / team Rocks) cannot show anything different,
   // so skip the rebuild. This is what stops one busy team's live L10 from flickering everyone else's screen.
   const _teamSlice=d=>{ const id=curMtgId(); const x=(((d&&d.teams)||[]).concat((d&&d.huddles)||[])).find(y=>y&&y.id===id); return x?JSON.stringify(x):""; };
-  const singleTeamView=(currentView==="l10"||currentView==="huddle"||currentView==="scorecard"||currentView==="lists"||(currentView==="rocks"&&rocksMode==="team"));
+  // QUIET slice (build 280): the current team WITHOUT its liveMeeting object. Scorecard / Lists / team Rocks render
+  // NOTHING from the in-progress meeting, yet they were comparing the full slice — so viewing the Admissions team's
+  // Rocks (or Scorecard/Lists) tab WHILE that team ran a live L10/Huddle rebuilt the whole view every ~2s (the
+  // meeting's navAt/WIFLS/presence churn ticked the full slice), a visible flicker. Strip liveMeeting for these
+  // views — a real Rock/measurable/list edit lives OUTSIDE liveMeeting, so it still triggers a rebuild. L10/Huddle
+  // keep the full slice (they MUST follow the meeting). Mirrors the teamQuietSig fix already used for Company Rocks.
+  const _teamSliceQuiet=d=>{ const id=curMtgId(); const x=(((d&&d.teams)||[]).concat((d&&d.huddles)||[])).find(y=>y&&y.id===id); if(!x) return ""; const c=Object.assign({},x); delete c.liveMeeting; return JSON.stringify(c); };
+  const liveMtgView=(currentView==="l10"||currentView==="huddle");
+  const quietTeamView=(currentView==="scorecard"||currentView==="lists"||(currentView==="rocks"&&rocksMode==="team"));
+  const singleTeamView=liveMtgView||quietTeamView;
+  const _slice=liveMtgView?_teamSlice:_teamSliceQuiet;
   const viewUnaffected = _multiBooted && singleTeamView && !sameAsScreen
-     && _teamSlice(nextData)===_teamSlice(data) && JSON.stringify(companyOf(nextData))===JSON.stringify(companyOf(data));
+     && _slice(nextData)===_slice(data) && JSON.stringify(companyOf(nextData))===JSON.stringify(companyOf(data));
   // COMPANY-ONLY BLINK GUARD (mirror of the above): these views render purely from the company doc (chart,
   // people, V/TO, hire dates, evalDone) and have their OWN sync channel where they need one (evals uses the
   // per-supervisor eval doc listener). They read NOTHING from any team slice, so a team-doc write — e.g. every
