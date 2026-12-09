@@ -5418,7 +5418,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=277;
+const BUILD=278;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -8975,7 +8975,7 @@ function canSeeHealth(){ if(isAdmin()||iHavePerm("viewAll")) return true;
 // Permanent owner-admins — hardcoded so a bad import can't grant them, and they can't be
 // removed in-app (the backstop that keeps you from locking yourself out). Extra admins the
 // owner grants when adding a member live in data.admins and CAN be revoked from the People list.
-const ADMIN_EMAILS=["odellmike76@gmail.com"];
+const ADMIN_EMAILS=["odellmike76@gmail.com","michael.odell@warriorsheart.com"];   // owner-admin backstop — WH email added so Microsoft sign-in always keeps owner access (can't be locked out by a data.admins gap or a Firebase account wipe)
 const isOwnerAdmin=e=>{ e=(e||"").trim().toLowerCase(); return !!e && ADMIN_EMAILS.indexOf(e)>=0; };
 const isAdminEmail=e=>{ e=(e||"").trim().toLowerCase(); return isOwnerAdmin(e) || (data.admins||[]).some(a=>(a||"").trim().toLowerCase()===e); };
 function isAdmin(){ return isAdminEmail(myEmail()) || iHavePerm("admin"); }
