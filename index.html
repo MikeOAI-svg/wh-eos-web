@@ -5429,7 +5429,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=280;
+const BUILD=281;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -5458,10 +5458,12 @@ function setSync(msg,isErr){ const d=$("#syncDot"); if(!d) return;
 /* ===== Automatic restore points (rolling backups) =====
    The whole workspace is one shared doc; a bad overwrite or an accidental "Delete team" used to be
    UNRECOVERABLE. We now keep rolling COPIES in sibling docs (workspaces/bk*) — covered by the same
-   "signed-in" rule as the main doc. Three rings: a ~10-min TIME ring (recent hours), a DAILY ring
-   (about a week), and an EVENT ring written right BEFORE any destructive action or on demand. Admin →
+   "signed-in" rule as the main doc. Three rings: an HOURLY TIME ring (the last day), a DAILY ring
+   (two weeks), and an EVENT ring written right BEFORE any destructive action or on demand. Admin →
    Restore points lists them and can roll back. Backup failures are swallowed so they never break a save. */
-const BK_TIME=24, BK_DAY=7, BK_EVT=8, BK_BUCKET=10*60*1000;
+// Build 281: hourly time ring (was every 10 min → only ~4 h of cover, and every signed-in client uploaded a ~1 MB
+// copy 6×/hr). Hourly × 24 = a full day of cover at 1/6 the upload. Daily ring doubled to 14 days.
+const BK_TIME=24, BK_DAY=14, BK_EVT=8, BK_BUCKET=60*60*1000;
 let _bkBucket=-1, _bkDay="";
 function bkIds(){ const a=[]; for(let i=0;i<BK_TIME;i++)a.push("workspaces/bkt"+i); for(let i=0;i<BK_DAY;i++)a.push("workspaces/bkd"+i); for(let i=0;i<BK_EVT;i++)a.push("workspaces/bke"+i); return a; }
 // Backups hold the FULL assembled state in ONE doc, which outgrows Firestore's 1 MB/doc limit as the org
@@ -5483,6 +5485,13 @@ async function gunzipJson(b64){
   const buf=await new Response(ds.readable).arrayBuffer();
   return JSON.parse(new TextDecoder().decode(buf));
 }
+// Build 281: even gzipped, the workspace (~4 MB raw, mostly L10 meeting history) now compresses to ~1 MB —
+// right AT Firestore's 1 MB/doc cap, so restore points failed with "invalid-argument" whenever it tipped over.
+// So a large backup is now SPLIT: the head doc (workspaces/bkt3) holds the first slice + `parts:n`, and the rest
+// go in sibling docs workspaces/bkt3_p1 … _p(n-1) (same workspaces/* rule). Every part carries the head's `at`
+// stamp; a reader only accepts a point whose parts all match it, so a half-written or stale part is never mixed in.
+// Parts are written FIRST and the head LAST, so a reader can't see a new head before its parts exist.
+const BK_PART=700*1024;   // chars of base64 per doc — leaves plenty of headroom under the ~1,048,487-byte cap
 let _bkWarned=false, _bkLastErr="";
 function writeBackup(id, state, label){
   const meta={ at:Date.now(), by:((firebase.auth().currentUser||{}).email)||"", build:BUILD, label:label||"" };
@@ -5490,9 +5499,28 @@ function writeBackup(id, state, label){
     if(!_bkWarned){ _bkWarned=true; setSync("⚠ Restore point didn't save ("+_bkLastErr+") — tell your admin", true); } };
   let fs; try{ fs=firebase.firestore(); }catch(e){ fail(e); return; }
   gzipJson(state)
-    .then(gz=> fs.doc(id).set(gz!=null ? Object.assign({stateGz:gz}, meta) : Object.assign({state:JSON.parse(JSON.stringify(state||{}))}, meta)))
+    .then(gz=>{
+      if(gz==null) return fs.doc(id).set(Object.assign({state:JSON.parse(JSON.stringify(state||{}))}, meta));   // old browser, no gzip
+      const slices=[]; for(let i=0;i<gz.length;i+=BK_PART) slices.push(gz.slice(i,i+BK_PART));
+      if(!slices.length) slices.push("");
+      const parts=slices.length;
+      return Promise.all(slices.slice(1).map((s,k)=> fs.doc(id+"_p"+(k+1)).set({gz:s, at:meta.at, head:id, n:k+1})))
+        .then(()=> fs.doc(id).set(Object.assign({stateGz:slices[0], parts:parts}, meta)));
+    })
     .then(()=>{ _bkLastErr=""; })
     .catch(fail);
+}
+// Reassemble a backup head doc's gzip string from its parts (or return it as-is for a single-doc backup).
+// Resolves null if any part is missing or belongs to a different write — that point is skipped, never half-restored.
+function readBackupGz(db, id, d){
+  const n=d.parts|0;
+  if(n<=1) return Promise.resolve(d.stateGz||null);
+  const reads=[]; for(let k=1;k<n;k++) reads.push(db.doc(id+"_p"+k).get());
+  return Promise.all(reads).then(snaps=>{
+    let gz=d.stateGz||"";
+    for(const s of snaps){ const p=s.exists?s.data():null; if(!p || p.at!==d.at || typeof p.gz!=="string") return null; gz+=p.gz; }
+    return gz;
+  });
 }
 function maybeBackup(state){
   const now=Date.now(), bucket=Math.floor(now/BK_BUCKET);
@@ -9290,7 +9318,8 @@ function openRestore(){
   let _readErr="";
   Promise.all(bkIds().map(id=>db.doc(id).get().then(async s=>{
       if(!s.exists) return null; const d=s.data()||{};
-      if(!d.state && d.stateGz){ try{ d.state=await gunzipJson(d.stateGz); }catch(e){ return null; } }   // decompress the new format; skip one that won't decode
+      if(!d.state && d.stateGz){ try{ const gz=await readBackupGz(db, id, d); if(!gz) return null; d.state=await gunzipJson(gz); }catch(e){ return null; } }   // reassemble split backups + decompress; skip one that won't decode
+      delete d.stateGz;   // don't hold the ~1 MB compressed copy alongside the decoded state
       return d.state?Object.assign({id:id},d):null;
     }).catch(e=>{ _readErr=(e&&(e.code||e.message))||"error"; return null; })))
    .then(list=>{
@@ -9311,7 +9340,7 @@ function openRestore(){
      const newest=pts.length?(pts[0].at||0):0, staleMin=newest?Math.round((Date.now()-newest)/60000):null;
      const errTxt=_bkLastErr||_readErr;
      const warn = errTxt
-       ? `<div style="margin:-4px 2px 12px;padding:9px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(217,45,45,.08);color:var(--red);font-size:12.5px;line-height:1.5">⚠ <b>Restore points are erroring:</b> ${esc(errTxt)}.${/too large|invalid|exhaust|quota|resource|size/i.test(errTxt)?" The workspace may have outgrown a Firestore limit — if this persists after today's update, your Firebase project likely needs the Blaze plan.":""}</div>`
+       ? `<div style="margin:-4px 2px 12px;padding:9px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(217,45,45,.08);color:var(--red);font-size:12.5px;line-height:1.5">⚠ <b>Restore points are erroring:</b> ${esc(errTxt)}.${/too large|invalid|exhaust|quota|resource|size/i.test(errTxt)?" The workspace may have outgrown a Firestore limit. Since build 281 large backups are split across several docs, so this should clear on the next save after a hard refresh — if it doesn't, tell your admin.":""}</div>`
        : (staleMin!=null && staleMin>180 ? `<div style="margin:-4px 2px 12px;padding:9px 12px;border:1px solid #c2740c;border-radius:10px;background:rgba(194,116,12,.08);font-size:12.5px;line-height:1.5">⚠ The newest restore point is <b>${staleMin>1440?Math.round(staleMin/1440)+" day(s)":Math.round(staleMin/60)+" hour(s)"} old</b> — new ones may have stopped saving. Make a manual one (Admin → “Create restore point”) and check it appears at the top.</div>` : "");
      openSheet(`<h2>Restore points (${pts.length})</h2>
        ${warn}
