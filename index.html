@@ -5441,7 +5441,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=283;
+const BUILD=284;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6224,6 +6224,22 @@ function peopleSig(d){
   }); }
   return parts.join("\n");
 }
+// LISTS blink guard signature (build 284). The Lists tab (To-Dos / Issues / Headlines) reads the current team's
+// issues, todos and headlines — but each issue ALSO carries volatile, INVISIBLE fields that change on every
+// keystroke during that team's live L10/IDS: idsAt (per-field monotonic stamps), the ids worksheet text, and
+// solvedAt; todos carry doneAt. Build 280 stripped liveMeeting from the compared slice, but NOT these — so a
+// Finance L10 working an issue re-stamped idsAt every couple seconds, the slice differed, and the Lists tab
+// rebuilt and flickered even though nothing it DISPLAYS had changed. This signs ONLY the fields Lists renders,
+// so background meeting churn can never rebuild it; a real add/edit/solve/tick still does.
+function listsSig(d){
+  const id=curMtgId();
+  const t=(((d&&d.teams)||[]).concat((d&&d.huddles)||[])).find(y=>y&&y.id===id);
+  if(!t) return "";
+  const iss=(t.issues||[]).map(i=>[i.id, i.text, i.solved?1:0, i.owner||"", i.discussion||""]);
+  const td=(t.todos||[]).map(x=>[x.id, x.text, x.owner||"", x.due||"", x.done?1:0, x.fromIssue?1:0, x.fromIssueText||""]);
+  const hl=(t.headlines||[]).map(h=>[h.id, h.text||"", h.owner||"", h.date||"", (h.images||[]).map(im=>im&&im.url).join("|")]);
+  return JSON.stringify([iss, td, hl]);
+}
 // ---- Sub-view blink guards (build 260) ----
 // Four more views were rebuilding on syncs that couldn't change what they show. The Accountability chart and V/TO
 // share the Vision screen and were torn down + rebuilt on EVERY company-doc write (a V/TO edit, a headline, a hire
@@ -6304,9 +6320,12 @@ function adoptMulti(){
   // keep the full slice (they MUST follow the meeting). Mirrors the teamQuietSig fix already used for Company Rocks.
   const _teamSliceQuiet=d=>{ const id=curMtgId(); const x=(((d&&d.teams)||[]).concat((d&&d.huddles)||[])).find(y=>y&&y.id===id); if(!x) return ""; const c=Object.assign({},x); delete c.liveMeeting; return JSON.stringify(c); };
   const liveMtgView=(currentView==="l10"||currentView==="huddle");
-  const quietTeamView=(currentView==="scorecard"||currentView==="lists"||(currentView==="rocks"&&rocksMode==="team"));
+  const listsView=(currentView==="lists");
+  const quietTeamView=(currentView==="scorecard"||listsView||(currentView==="rocks"&&rocksMode==="team"));
   const singleTeamView=liveMtgView||quietTeamView;
-  const _slice=liveMtgView?_teamSlice:_teamSliceQuiet;
+  // Lists compares ONLY the fields it displays (listsSig) so an issue's live-meeting IDS stamp churn can't flicker
+  // it (build 284); the others compare the whole team slice minus liveMeeting (build 280); L10/Huddle use the full slice.
+  const _slice=liveMtgView?_teamSlice:(listsView?listsSig:_teamSliceQuiet);
   const viewUnaffected = _multiBooted && singleTeamView && !sameAsScreen
      && _slice(nextData)===_slice(data) && JSON.stringify(companyOf(nextData))===JSON.stringify(companyOf(data));
   // COMPANY-ONLY BLINK GUARD (mirror of the above): these views render purely from the company doc (chart,
