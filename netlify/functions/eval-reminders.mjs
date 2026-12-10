@@ -80,6 +80,20 @@ function managerOf(seats, name){
   return "";
 }
 function seatRoleOf(seats, name){ const s = seats.find(x => seatHasName(x, name)); return (s && s.role) || ""; }
+// Dept-leaders (the "qcbranch" grant) on any seat ABOVE this person — they evaluate the whole branch below,
+// so they get the reminder too, alongside the direct manager (build 283). Returns their display names, deduped.
+function qcbranchLeadersAbove(seats, name){
+  const byId = id => seats.find(x => x && x.id === id);
+  const out = {};
+  seats.filter(s => seatHasName(s, name)).forEach(seat => {
+    let p = seat.parent ? byId(seat.parent) : null, guard = 0; const seen = new Set();
+    while(p && guard++ < 100 && !seen.has(p.id)){ seen.add(p.id);
+      if(p.perms && p.perms.qcbranch) seatNamesOf(p).forEach(n => { if(normName(n) !== normName(name)) out[normName(n)] = n; });
+      p = p.parent ? byId(p.parent) : null;
+    }
+  });
+  return Object.values(out);
+}
 function emailForName(people, name){ const p = people.find(x => x && normName(x.name) === normName(name)); return (p && p.email) ? String(p.email).trim() : ""; }
 
 /* ---------- Firestore REST value decoding ---------- */
@@ -120,14 +134,20 @@ export function buildReminders(state, today){
     const d = daysUntil(due, today);
     const fire = [30, 15, 7, 1].includes(d) || d === 0 || (d < 0 && (-d) % 7 === 0);
     if(!fire) return;
-    const mgr = managerOf(seats, name); if(!mgr) return;            // no supervisor on the chart → skip
-    const mgrEmail = emailForName(people, mgr); if(!mgrEmail) return; // supervisor has no sign-in → skip
     const status = d > 0 ? ("Due in " + d + " day" + (d === 1 ? "" : "s"))
       : d === 0 ? "Due today"
       : ("Overdue by " + (-d) + " day" + ((-d) === 1 ? "" : "s"));
-    const gk = normName(mgrEmail);
-    (groups[gk] = groups[gk] || { email: mgrEmail, name: mgr, items: [] }).items
-      .push({ name, role: seatRoleOf(seats, name), due, days: d, status });
+    const item = { name, role: seatRoleOf(seats, name), due, days: d, status };
+    // Recipients = the direct supervisor PLUS any Dept-leader (qcbranch grant) above — BOTH own the review and
+    // are reminded (build 283). A person with no direct supervisor but under a Dept-leader still gets reminded.
+    const recips = [];
+    const mgr = managerOf(seats, name);
+    if(mgr){ const me = emailForName(people, mgr); if(me) recips.push({ email: me, name: mgr }); }
+    qcbranchLeadersAbove(seats, name).forEach(ln => { const le = emailForName(people, ln); if(le) recips.push({ email: le, name: ln }); });
+    recips.forEach(r => { const gk = normName(r.email);
+      const g = (groups[gk] = groups[gk] || { email: r.email, name: r.name, items: [] });
+      if(!g.items.some(it => normName(it.name) === normName(name))) g.items.push(item);   // never list the same person twice in one digest
+    });
   });
 
   // Most urgent first within each supervisor's digest.

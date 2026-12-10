@@ -623,6 +623,18 @@
     border:1px solid var(--accent);border-radius:7px;padding:2px 7px;cursor:pointer;line-height:1.3;white-space:nowrap}
   .d3-btn:active{transform:scale(.95)}
   .d3-btn.d3-col{color:var(--muted);background:var(--panel-2);border-color:var(--line)}
+  /* Two-tap Move (build 282): the seat being moved + the pickable targets while a move is in progress */
+  .d3node.ac-move-src{outline:3px dashed var(--accent);outline-offset:2px;opacity:.85}
+  .d3node.ac-move-pick{outline:2px solid var(--accent);outline-offset:2px;cursor:pointer}
+  .d3node.ac-move-pick .d3-body{cursor:pointer}
+  .ac-move-banner{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:9000;
+    display:flex;align-items:center;gap:12px;max-width:92vw;
+    background:linear-gradient(165deg,var(--accent),var(--accent-ink));color:#fff;
+    font-family:var(--ui);font-size:13.5px;font-weight:700;padding:9px 12px 9px 15px;border-radius:12px;
+    box-shadow:0 8px 24px rgba(0,0,0,.28)}
+  .ac-move-banner b{font-weight:800}
+  .ac-move-banner .btn{background:rgba(255,255,255,.22);color:#fff;border:1px solid rgba(255,255,255,.5);padding:3px 11px}
+  .ac-move-banner .btn:active{transform:scale(.96)}
   .node.vacant .node-name{color:var(--accent);font-style:italic}
   .seat{margin-bottom:9px}
   .seat-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;background:var(--card);
@@ -5429,7 +5441,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=281;
+const BUILD=283;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6639,7 +6651,7 @@ const EVAL_HR_PRIMARY={"Shared Services":"kayle.christian@warriorsheart.com","Te
 // before that person is on the chart. Prefer the live name from data.people; fall back to these.
 const EVAL_HR_NAMES={"kayle.christian@warriorsheart.com":"Kayle Christian","gwen.sanchez@warriorsheart.com":"Gwen Sanchez","ashtyn.morgan@warriorsheart.com":"Ashtyn Morgan"};
 const isEvalAdmin=()=>{ const e=myEmail(); return isAdmin() || EVAL_HR_EMAILS.indexOf(e)>=0; };
-const canDoEvals=()=>evalIsSupervisor()||isEvalAdmin()||iHavePerm("evals");   // evalIsSupervisor covers people who conduct evals for reports under an open seat
+const canDoEvals=()=>evalIsSupervisor()||isEvalAdmin()||iHavePerm("evals")||iHavePerm("qcbranch");   // evalIsSupervisor covers open-seat roll-ups; qcbranch = a Dept leader conducting evals down their branch (build 283)
 let evalData={reports:{}}, evalRef=null, evalUnsub=null, evalSaveTimer=null, evalPending=null;
 function startEvals(){
   const em=myEmail(); if(!em || evalRef) return;
@@ -8946,6 +8958,20 @@ function evalReportsOf(name){
 }
 const isSupervisor=()=>directReportsOf(myName()).length>0;
 const evalIsSupervisor=()=>evalReportsOf(myName()).length>0;   // supervisor for EVAL purposes (includes people under open seats)
+/* Everyone I'm expected to conduct an annual evaluation for (build 283) = my direct reports + open-seat
+   roll-ups (evalReportsOf) PLUS — if any seat I hold carries the "qcbranch" Department-Leader grant —
+   EVERYONE below that seat, past filled Team Leads. This is the eval-side mirror of conductsQc()/the recent
+   QC change: a Director granted "Department leader" can now evaluate anyone in their branch. By design BOTH
+   the direct lead AND the grant-holding director get the person (each files their own confidential review and
+   gets the reminders). Used for the Evaluations list + the in-app eval reminders. */
+function evalConductees(){
+  const me=myName(); if(!me) return [];
+  const m=new Map();
+  evalReportsOf(me).forEach(v=>{ const t=(v||"").trim(); if(t) m.set(t.toLowerCase(),t); });
+  if(iHavePerm("qcbranch")){ permScope("qcbranch").forEach(id=>{ const s=acSeatById(id);
+    if(s) seatNames(s).forEach(v=>{ v=(v||"").trim(); if(v && !sameName(v,me)) m.set(v.toLowerCase(),v); }); }); }
+  return [...m.values()].sort((a,b)=>a.localeCompare(b));
+}
 // Everyone at or BELOW one of my seats on the chart — my whole branch, every level down. Excludes me and
 // my seat's co-occupants. (Uses seatsAtOrBelow, which includes side/staff reports — they're people I oversee.)
 function peopleBelowMe(name){
@@ -9962,7 +9988,7 @@ function myNotes(){
         sub:(overdue?"Was ":"On ")+fmtLong(qc.meetAt)+(managerOf(me)?" with "+managerOf(me):""), view:"board"}); } }
   // Annual performance evaluations coming due for my direct reports — 30 / 15 / 7 / 1-day windows,
   // plus overdue. Each window fires its own note once (id encodes the tier + this cycle's due date).
-  if(evalData&&evalData.reports){ evalReportsOf(me).forEach(rn=>{
+  if(evalData&&evalData.reports){ evalConductees().forEach(rn=>{
     const r=evalData.reports[evNameKey(rn)]; if(!r||!r.hireDate||!r.nextDue) return;
     const tier=evalTier(r.nextDue); if(!tier) return;
     const d=daysUntilIso(r.nextDue);
@@ -10056,22 +10082,25 @@ function branchEvalsHtml(){
     if(rest.length){ html+=`<div class="ev-grp">Not on a facility</div>`+rest.map(hireRosterRow).join(""); }
     if(!any && !rest.length) html+=`<div class="hint">No people on the chart yet.</div>`;
   } else {
-    const branch=peopleBelowMe(me);
-    html+= branch.length ? branch.map(hireRosterRow).join("") : `<div class="hint">No one is below your seat on the Accountability Chart yet.</div>`;
+    const conduct=new Set(evalConductees().map(n=>n.trim().toLowerCase()));   // people already shown above with an Evaluate button — don't repeat them here
+    const branch=peopleBelowMe(me).filter(n=>!conduct.has(n.trim().toLowerCase()));
+    html+= branch.length ? branch.map(hireRosterRow).join("") : `<div class="hint">Everyone in your branch is listed above under “People you evaluate.”</div>`;
   }
   return html;
 }
 function renderEvals(){
   const wrap=$("#evalsWrap");
   if(!canDoEvals() && !canSeeBranchEvals()){ wrap.innerHTML=`<div class="empty"><span class="emoji">🔒</span>Evaluations are for supervisors, facility leaders and HR.</div>`; return; }
-  const me=myName(), reports=me?evalReportsOf(me):[];   // includes reports under an open seat that rolls up to me
+  const me=myName(), reports=me?evalConductees():[];   // direct reports + open-seat roll-ups + (if granted) my whole qcbranch branch
   const doesEvals=canDoEvals();
   const note=doesEvals?`<div class="ev-note">🔒 <b>Confidential.</b> These records live in a locked, per-supervisor file — only you and HR can open them. Reviews run on each person's <b>hire-date anniversary</b>. You'll get <b>email reminders</b> (and in-app alerts) at 30, 15, 7 and 1 day before — then weekly until it's filed.</div>`:"";
   let body;
   if(!doesEvals) body="";   // facility-leader-only viewer: skip the per-supervisor section, show the branch roster below
-  else if(!me) body=`<div class="empty"><span class="emoji">👤</span>Set who you are in Setup first — then your direct reports appear here.</div>`;
-  else if(!reports.length) body=`<div class="empty"><span class="emoji">🙂</span>No direct reports under your seat on the Accountability Chart.</div>`;
-  else body=`<div class="sec-title">Your direct reports (${reports.length})</div>`+reports.map(evalReportRow).join("");
+  else if(!me) body=`<div class="empty"><span class="emoji">👤</span>Set who you are in Setup first — then the people you evaluate appear here.</div>`;
+  else if(!reports.length) body=`<div class="empty"><span class="emoji">🙂</span>No one reports to your seat on the Accountability Chart.</div>`;
+  else body=`<div class="sec-title">People you evaluate (${reports.length})</div>`
+    +(iHavePerm("qcbranch")?`<div class="hint" style="margin:-4px 2px 10px">As a department leader you evaluate everyone in your branch — including people below a team lead or manager.</div>`:"")
+    +reports.map(evalReportRow).join("");
   const guideBtn=doesEvals?`<button class="btn ghost wide" id="ev-guide" style="margin-bottom:14px">📖 How to run an evaluation</button>`:"";
   const hrBtn=canSeeEvalHR()?`<button class="btn ghost wide" id="ev-hr" style="margin-bottom:14px">🗂️ ${isEvalAdmin()?"HR · evaluation status &amp; audit (by facility)":"Facility evaluations — status &amp; audit"}</button>`:"";
   wrap.innerHTML=hrBtn+note+guideBtn+`<div id="ev-inbox"></div>`+body+branchEvalsHtml();   // HR status/audit sits at the TOP so HR doesn't scroll past everyone's evals to reach it
@@ -10877,7 +10906,7 @@ const PERM_DEFS=[
   {key:"work",   label:"Edit Rocks &amp; Scorecards",  hint:"Full edit of Rocks, Scorecard, To-Dos &amp; Issues for their team and every team below them — not just items they own."},
   {key:"chart",  label:"Edit the org chart",           hint:"Add, edit, move &amp; remove seats and people at their seat and below."},
   {key:"evals",  label:"Run evaluations (LMA)",        hint:"Opens the Evaluations tab so they can complete LMA performance reviews for their people."},
-  {key:"qcbranch",label:"Dept leader — conduct any QC below this seat", hint:"A department leader (e.g. a Director) can prepare, see the self-answers for, rate &amp; complete the Quarterly Conversation for <b>anyone below this seat</b> — not just direct reports, and even past a filled Team Lead. Scoped to this seat's own branch."},
+  {key:"qcbranch",label:"Dept leader — evaluate anyone below this seat", hint:"A department leader (e.g. a Director) can prepare, see the self-answers for, rate &amp; complete both the <b>Quarterly Conversation</b> and the <b>annual performance evaluation</b> for <b>anyone below this seat</b> — not just direct reports, and even past a filled Team Lead or manager. They show up in the department leader's Evaluations list and reminders alongside the direct lead's. Scoped to this seat's own branch."},
   {key:"people", label:"Add &amp; onboard people",      hint:"Opens a trimmed Admin tab to add team members, place new sign-ins from the Waiting room, assign teams &amp; seats, and view access — <b>without</b> full admin (no V/TO, chart, storage or backups). For HR &amp; Executive Directors."},
   {key:"viewAll",label:"See every team",               hint:"View all teams' boards and the company Health dashboard, not just their own branch."},
   {key:"admin",  label:"Full admin",                   hint:"Complete access to everything, including Setup &amp; Admin. App-wide — use sparingly."}
@@ -11000,6 +11029,27 @@ let acDraftMode=false;
 function canDraftChart(){ return canEditCompany(); }   // leadership only
 function acDoc(){ return (acDraftMode && data.accountabilityDraft) ? data.accountabilityDraft : (data.accountability||(data.accountability={title:"",schema:3,seats:[]})); }
 function acSeats(){ const d=acDoc(); if(!Array.isArray(d.seats)) d.seats=[]; return d.seats; }
+/* Persist a chart edit by MERGING it onto the LATEST company doc, keyed by seat id (build 282). The old seat
+   editor called a plain save(), which the company version-guard REFUSED whenever the company doc had moved —
+   a teammate's edit, OR our own prior write still echoing back through sync — silently dropping the change.
+   That is the "adding/editing didn't save, had to do it two or three times" bug. mergeCompany re-reads the
+   server copy and never refuses; keying by seat id means a concurrent edit to a DIFFERENT seat also survives
+   (the company analog of saveRock's merge / upsertById). Local `data` is already mutated by the caller, so the
+   screen updates optimistically; `mutateSeats` re-applies the SAME delta to the server's seats array.
+   Targets the draft sub-doc when you're arranging a draft chart, the live chart otherwise. */
+function acPersist(mutateSeats){
+  mergeCompany(comp=>{
+    let doc;
+    if(acDraftMode){
+      if(!comp.accountabilityDraft) comp.accountabilityDraft=JSON.parse(JSON.stringify(data.accountabilityDraft||{title:"",schema:3,seats:[]}));
+      doc=comp.accountabilityDraft;
+    } else {
+      doc=comp.accountability||(comp.accountability={title:"",schema:3,seats:[]});
+    }
+    if(!Array.isArray(doc.seats)) doc.seats=[];
+    mutateSeats(doc.seats);
+  });
+}
 // ===== CYCLE SAFETY for the accountability chart =====
 // A seat's parent is a free pointer. If a reparent ever makes a seat report (directly or through a chain) back
 // into its own subtree — A→B→…→A — the reporting line forms a LOOP. Every chart/print walk climbs a seat's
@@ -11047,7 +11097,7 @@ function acPickerHtml(){
 // Is the live d3 chart actually on screen right now? (chart view, built, its <svg> still in the host)
 function acLiveOnScreen(){ const h=$("#acD3"); return acView==="chart" && !!_d3chart && !!h && !!h.querySelector("svg"); }
 // Rebind the facility buttons inside a freshly-swapped header node (they carry data-func like the full render's).
-function acBindFuncButtons(root){ if(!root) return; root.querySelectorAll("[data-func]").forEach(b=>b.onclick=()=>{ acFunction=b.dataset.func; saveAcFunction(); _d3wantFit=true; renderAccountability(); }); }
+function acBindFuncButtons(root){ if(!root) return; root.querySelectorAll("[data-func]").forEach(b=>b.onclick=()=>{ acMoveId=null; acHideMoveBanner(); acFunction=b.dataset.func; saveAcFunction(); _d3wantFit=true; renderAccountability(); }); }
 // Refresh title + staff bar + pillar switcher IN PLACE — swap just those nodes, never the whole wrap.
 function acPatchHeader(){
   const wrap=$("#visionWrap"); if(!wrap) return;
@@ -11063,6 +11113,7 @@ function acPatchHeader(){
 function acRefreshInPlace(){ acPatchHeader(); renderChartD3(true); }
 function renderAccountability(){
   if(acView==="free") acView="chart";   // Free layout removed — anyone still on it falls back to the Chart
+  if(acMoveId && acView!=="chart"){ acMoveId=null; acHideMoveBanner(); }   // two-tap Move lives in the Chart view only
   if(acDraftMode && !data.accountabilityDraft) acDraftMode=false;   // draft removed by another leader → back to live
   const wrap=$("#visionWrap"), seats=acSeats();
   // SELF-HEAL a circular reporting line before anything walks the tree, so a bad reparent can never freeze the page.
@@ -11118,8 +11169,8 @@ function renderAccountability(){
       ${roots.map(s=>seatListHtml(s,0,byParent,seen)).join("")}`;
   }
 
-  wrap.querySelectorAll("[data-func]").forEach(b=>b.onclick=()=>{ acFunction=b.dataset.func; saveAcFunction(); _d3wantFit=true; renderAccountability(); });   // fit to the newly-chosen facility
-  wrap.querySelectorAll("[data-acview]").forEach(b=>b.onclick=()=>{ acView=b.dataset.acview; _d3wantFit=true; renderAccountability(); });
+  wrap.querySelectorAll("[data-func]").forEach(b=>b.onclick=()=>{ acMoveId=null; acHideMoveBanner(); acFunction=b.dataset.func; saveAcFunction(); _d3wantFit=true; renderAccountability(); });   // fit to the newly-chosen facility
+  wrap.querySelectorAll("[data-acview]").forEach(b=>b.onclick=()=>{ acMoveId=null; acHideMoveBanner(); acView=b.dataset.acview; _d3wantFit=true; renderAccountability(); });
   { const pb=$("#acPrint"); if(pb) pb.onclick=openAcPrintOptions; }
   { const cb=$("#acCopy"); if(cb) cb.onclick=openAcCopyOptions; }
   wrap.querySelectorAll("[data-collapse]").forEach(b=>b.onclick=()=>{
@@ -11173,16 +11224,54 @@ function seatDragDown(e){ if(e.pointerType==="mouse" && e.button!==0) return;
   const node=e.currentTarget; seatDrag={id:node.dataset.seatEdit, x:e.clientX, y:e.clientY, moved:false, node:node, tag:null};
   e.stopPropagation();   // don't let the viewport start panning
 }
+// Shared reparent rule for BOTH drag-to-reparent (List) and two-tap Move (Chart): can `id` be made to report
+// to `targetId`? No self, no cycle (target can't be in id's own subtree), not already there, and the editor
+// must be allowed to place a seat under the target.
+function acCanReparent(id, targetId){
+  if(!id||!targetId||id===targetId) return false;
+  const seats=acSeats(), byId={}; seats.forEach(s=>byId[s.id]=s);
+  const ds=byId[id], dt=byId[targetId]; if(!ds||!dt) return false;
+  if(ds.parent===targetId) return false;                                       // already reports there
+  let p=dt, g=0; while(p&&p.parent&&g++<300){ if(p.parent===id) return false; p=byId[p.parent]; }   // target is inside id's subtree → cycle
+  if(!(canEditCompany()||canAddSeatUnder(targetId))) return false;             // must be allowed to place under target
+  return true;
+}
 function seatDragTargetUnder(e, draggedId){
   const el=document.elementFromPoint(e.clientX, e.clientY);
   const node=(el&&el.closest)?el.closest("[data-seat-edit]"):null; if(!node) return null;
-  const tid=node.dataset.seatEdit; if(tid===draggedId) return null;
-  const seats=acSeats(), byId={}; seats.forEach(s=>byId[s.id]=s);
-  let p=byId[tid], g=0; while(p&&p.parent&&g++<300){ if(p.parent===draggedId) return null; p=byId[p.parent]; }   // no cycles
-  const ds=byId[draggedId]; if(ds&&ds.parent===tid) return null;                                                 // already reports there
-  if(!(canEditCompany()||canAddSeatUnder(tid))) return null;                                                      // must be allowed to place under target
+  if(!acCanReparent(draggedId, node.dataset.seatEdit)) return null;
   return node;
 }
+/* ===== TWO-TAP MOVE (build 282) — the reliable way to re-home a seat in the CHART view, where drag is flaky
+   (boxes live in transformed SVG foreignObjects the browser won't hit-test, so the chart already resolves taps
+   geometrically). Tap a seat's "↦ Move", then tap any seat to make it the new manager. Works the same on phone
+   and desktop. The List view keeps its drag-to-reparent. ===== */
+let acMoveId=null;
+function acStartMove(id){
+  if(!canEditChart()) return;
+  if(id && typeof canEditSeat==="function" && !canEditSeat(id)){ setSync("You can only move seats in your own branch", true); return; }
+  acMoveId=id; acShowMoveBanner();
+  if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability();   // re-render so the source box gets its outline
+}
+function acCancelMove(){ if(!acMoveId) return; acMoveId=null; acHideMoveBanner();
+  if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); setSync("Move cancelled"); }
+function acFinishMove(targetId){
+  const id=acMoveId; if(!id) return;
+  if(targetId===id){ acCancelMove(); return; }                               // tapped the moving seat itself → cancel
+  if(!acCanReparent(id, targetId)){ setSync("Can’t move there — that seat reports to this one (it would loop)", true); return; }   // stay in move mode so they can pick another
+  acMoveId=null; acHideMoveBanner();
+  reparentSeat(id, targetId);                                                // merges onto latest + re-renders + "Moved — now reports to …"
+}
+function acShowMoveBanner(){
+  acHideMoveBanner();
+  const s=acSeatById(acMoveId);
+  const b=document.createElement("div"); b.id="acMoveBanner"; b.className="ac-move-banner";
+  b.innerHTML=`<span>↦ Moving <b>${esc((s&&s.role)||"seat")}</b> — tap its new manager</span><button class="btn sm" id="acMoveCancel">Cancel</button>`;
+  document.body.appendChild(b);
+  const c=$("#acMoveCancel"); if(c) c.onclick=acCancelMove;
+}
+function acHideMoveBanner(){ const b=$("#acMoveBanner"); if(b) b.remove(); }
+document.addEventListener("keydown", e=>{ if(e.key==="Escape" && acMoveId) acCancelMove(); });
 function seatDragMove(e){ if(!seatDrag) return;
   if(!seatDrag.moved){ if(Math.abs(e.clientX-seatDrag.x)+Math.abs(e.clientY-seatDrag.y)<8) return;
     seatDrag.moved=true; seatDrag.node.classList.add("seat-dragging");
@@ -11204,7 +11293,8 @@ function seatDragUp(e){ if(!seatDrag) return; const d=seatDrag; seatDrag=null;
 }
 function reparentSeat(id, targetId){
   const s=acSeats().find(x=>x.id===id); if(!s || s.parent===targetId) return;
-  s.parent=targetId; save();
+  s.parent=targetId;
+  acPersist(arr=>{ const t=arr.find(x=>x&&x.id===id); if(t) t.parent=targetId; });   // merge the move onto the latest company doc — never refused (build 282)
   const tRole=(acSeats().find(x=>x.id===targetId)||{}).role||"new manager";
   if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); setSync("Moved — now reports to "+tRole);
 }
@@ -11290,7 +11380,9 @@ function d3NodeCard(s, hasKids, collapsed, isSide){
     ? (open>1?`${open} open spots`:"Open seat")
     : names.map(esc).join(", ")+(open>0?` <span class="open-spots">+${open} open</span>`:"");
   const avs = vac ? "" : `<div class="d3-avs">${names.map(n=>avatarHtml(n,AV_SIZE)).join("")}</div>`;   // ALL occupants — no cap (a 20-person seat shows 20 faces, wrapping to more rows)
-  return `<div class="d3node ${vac?"vac":""} ${s.color?("c-"+s.color):""} ${s.l10?"is-l10":""} ${isSide?"d3-side-card":""}">
+  const moving=(acMoveId===s.id);
+  const pickable=(acMoveId && !moving && acCanReparent(acMoveId, s.id));   // a valid drop target while a move is in progress
+  return `<div class="d3node ${vac?"vac":""} ${s.color?("c-"+s.color):""} ${s.l10?"is-l10":""} ${isSide?"d3-side-card":""} ${moving?"ac-move-src":""} ${pickable?"ac-move-pick":""}">
     <div class="d3-body" data-seat-edit="${s.id}">
       ${avs}
       <div class="d3-role">${esc(s.role)||"Untitled"}</div>
@@ -11299,7 +11391,7 @@ function d3NodeCard(s, hasKids, collapsed, isSide){
       ${lma.length?'<ul class="d3-lma">'+lma.map(r=>`<li title="${esc(r)}">${esc(r)}</li>`).join("")+"</ul>":""}
     </div>
     <div class="d3-actions">
-      ${edit?`<button class="d3-btn" data-seat-edit="${s.id}" title="Edit this seat">✎</button>${isSide?"":`<button class="d3-btn" data-seat-add="${s.id}" title="Add a seat reporting to this one">＋ Seat</button><button class="d3-btn" data-seat-connect="${s.id}" title="Connect a side report — a box off to the side of this one">⇄ Side</button>`}`:""}
+      ${edit?`<button class="d3-btn" data-seat-edit="${s.id}" title="Edit this seat">✎</button>${isSide?"":`<button class="d3-btn" data-seat-move="${s.id}" title="Move this seat to a new manager">↦ Move</button><button class="d3-btn" data-seat-add="${s.id}" title="Add a seat reporting to this one">＋ Seat</button><button class="d3-btn" data-seat-connect="${s.id}" title="Connect a side report — a box off to the side of this one">⇄ Side</button>`}`:""}
       ${(!isSide&&hasKids)?`<button class="d3-btn d3-col" data-seat-collapse="${s.id}">${collapsed?"▸ show":"▾ hide"}</button>`:""}
     </div>
   </div>`;
@@ -11405,10 +11497,17 @@ function renderChartD3(keepView){
       host.addEventListener("pointerup", e=>{ if(!host.__armed) return; host.__armed=false;
         if((Math.abs(e.clientX-host.__tx)+Math.abs(e.clientY-host.__ty))>=10) return;   // moved = a pan, not a tap. 10px manhattan (was 6) forgives finger jitter on a touch tap — a real pan moves far more, so this only reclassifies a jittery tap back to a tap (build 260, "little buttons need a second tap")
         const el=controlAt(e.clientX,e.clientY); if(!el) return;
-        if("seatCollapse" in el.dataset) d3ToggleCollapse(el.dataset.seatCollapse);
-        else if("seatAdd" in el.dataset) addSeatUnder(el.dataset.seatAdd);
-        else if("seatConnect" in el.dataset) connectSide(el.dataset.seatConnect);
-        else if("seatEdit" in el.dataset) editSeat(el.dataset.seatEdit); }, true);
+        const d=el.dataset;
+        if(acMoveId){   // MOVE MODE: a tap anywhere on a seat picks it as the new manager (any of the node's data-seat-* carries its id)
+          const tid=d.seatMove||d.seatEdit||d.seatAdd||d.seatConnect||d.seatCollapse;
+          if(tid) acFinishMove(tid);
+          return;
+        }
+        if("seatMove" in d) acStartMove(d.seatMove);
+        else if("seatCollapse" in d) d3ToggleCollapse(d.seatCollapse);
+        else if("seatAdd" in d) addSeatUnder(d.seatAdd);
+        else if("seatConnect" in d) connectSide(d.seatConnect);
+        else if("seatEdit" in d) editSeat(d.seatEdit); }, true);
     }
     _d3sideSeats=sideSeats;             // remember for a search-jump re-render
     appendSideSeats(host, sideSeats);   // draw the left/right side reports beside their managers
@@ -11502,7 +11601,9 @@ function connectSide(parentId){
     document.querySelectorAll(".cs-side").forEach(b=>b.onclick=()=>render(b.dataset.side));
     $("#cs-cancel").onclick=closeSheet;
     $("#cs-attach").onclick=()=>{ const id=$("#cs-existing").value; const s=byId[id]; if(!s) return;
-      s.parent=parentId; s.side=side; save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); setSync("Connected as a side report ✓"); };
+      s.parent=parentId; s.side=side;
+      acPersist(arr=>{ const t=arr.find(x=>x&&x.id===id); if(t){ t.parent=parentId; t.side=side; } });   // merge onto the latest company doc — never refused (build 282)
+      closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); setSync("Connected as a side report ✓"); };
     $("#cs-new").onclick=()=>{ closeSheet(); addSeatUnder(parentId, side); };
   };
   render("right");
@@ -11812,9 +11913,13 @@ function editSeat(id, newParent){
       if(Object.keys(perms).length) rec.perms=perms; else delete rec.perms;
     }
     if(isNew) seats.push(rec);
-    save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability();
+    const recCopy=JSON.parse(JSON.stringify(rec));   // merge this seat onto the latest company doc by id — never refused, never drops the edit (build 282)
+    acPersist(arr=>{ const i=arr.findIndex(x=>x&&x.id===recCopy.id); if(i>=0) arr[i]=recCopy; else arr.push(recCopy); });
+    closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability();
   };
-  if(!isNew) $("#s-del").onclick=()=>{ if(confirm("Delete this seat? Seats reporting to it move to top level.")){ seats.forEach(x=>{ if(x.parent===id) x.parent=null; }); acDoc().seats=seats.filter(x=>x.id!==id); save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); } };
+  if(!isNew) $("#s-del").onclick=()=>{ if(confirm("Delete this seat? Seats reporting to it move to top level.")){ seats.forEach(x=>{ if(x.parent===id) x.parent=null; }); acDoc().seats=seats.filter(x=>x.id!==id);
+    acPersist(arr=>{ arr.forEach(x=>{ if(x&&x.parent===id) x.parent=null; }); const i=arr.findIndex(x=>x&&x.id===id); if(i>=0) arr.splice(i,1); });   // merge the delete + child-reparent onto the latest company doc
+    closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability(); } };
 }
 /* A FOCUSED "Add a seat" dialog — just the fields you need to create a seat (role, people, who it reports to,
    whether it's a team, placement, color, responsibilities). No delete / permissions / dotted-line / clone —
@@ -11863,7 +11968,9 @@ function addSeatUnder(parentId, preSide){
     { const cb=document.querySelector('.as-color.on'); const cv=cb?cb.dataset.color:""; if(cv) rec.color=cv; }
     rec.responsibilities=[...document.querySelectorAll(".as-resp")].map(i=>i.value.trim()).filter(Boolean);
     seats.push(rec);
-    save(); closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability();
+    const recCopy=JSON.parse(JSON.stringify(rec));   // merge the add onto the latest company doc — never refused (build 282)
+    acPersist(arr=>{ if(!arr.some(x=>x&&x.id===recCopy.id)) arr.push(recCopy); });
+    closeSheet(); if(acLiveOnScreen()) acRefreshInPlace(); else renderAccountability();
     setSync("Seat added ✓");
   };
 }
@@ -16096,6 +16203,7 @@ function recHire(c){
 let currentView="scorecard";
 function switchView(v){
   const prevView=currentView;
+  if(v!=="vision" && typeof acMoveId!=="undefined" && acMoveId){ acMoveId=null; acHideMoveBanner(); }   // end an in-progress seat Move when leaving the chart
   if(v!=="vision") acDraftMode=false;              // draft chart is confined to the chart view — exit it on navigate-away
   if(v==="huddle" && !huddlesForUser().length && !canManageHuddles()) v="l10";   // no huddle access → fall back
   if(v==="admin" && !canManagePeople()) v="setup";   // the onboarding permission opens a TRIMMED Admin tab; full admins see everything
