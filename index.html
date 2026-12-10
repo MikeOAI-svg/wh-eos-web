@@ -5441,7 +5441,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=286;
+const BUILD=287;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -11557,7 +11557,7 @@ function renderChartD3(keepView){
     if(!host.__tapWired){
       host.__tapWired=true;
       const controlAt=(x,y)=>{ let best=null,bestA=Infinity;
-        host.querySelectorAll("[data-seat-collapse],[data-seat-add],[data-seat-connect],[data-seat-edit]").forEach(el=>{ const r=el.getBoundingClientRect();
+        host.querySelectorAll("[data-seat-move],[data-seat-collapse],[data-seat-add],[data-seat-connect],[data-seat-edit]").forEach(el=>{ const r=el.getBoundingClientRect();
           if(x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){ const a=r.width*r.height; if(a<bestA){bestA=a;best=el;} } });
         return best; };
       // Record only the press point at pointerdown; resolve WHICH control at pointerUP against the layout as it
