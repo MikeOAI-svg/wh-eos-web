@@ -5441,7 +5441,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=284;
+const BUILD=286;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -9207,6 +9207,7 @@ function openRename(kind, id){
 // Which facility's teams the Admin Teams section is focused on ("all" = every facility). Kept per device
 // so you can build out one facility (e.g. Texas) without its teams mixing into Shared Services / Virginia.
 let admTeamFac="all"; try{ admTeamFac=localStorage.getItem("eostracker.admfac")||"all"; }catch(e){}
+let _admOpenGroups=new Set();   // which Manage-People groups are expanded — survives a re-render so onboarding churn can't collapse the Waiting room (build 286)
 function renderAdmin(){
   const wrap=$("#adminWrap");
   if(!canManagePeople()){ wrap.innerHTML=`<div class="empty"><span class="emoji">🛡️</span>Admin only.</div>`; return; }
@@ -9228,7 +9229,7 @@ function renderAdmin(){
       <div class="adm-actions">
         <button class="btn ghost sm" data-set-photo="${esc(n)}">${hasPhoto?"Change photo":"Add photo"}</button>
         ${hasPhoto?`<button class="btn ghost sm" data-rm-photo="${esc(n)}">Remove photo</button>`:""}
-        <button class="btn ghost sm" data-assign-teams="${esc(n)}">Assign teams</button>
+        <button class="btn ghost sm" data-assign-teams="${esc(n)}">Place on chart</button>
         ${cem?`<button class="btn ghost sm" data-resend-invite="${esc(cem)}" data-resend-name="${esc(n)}" title="Only for someone without a Warriors Heart Microsoft account — everyone else just taps “Sign in with Microsoft.”">Email password link</button>`:""}
         ${isAdm&&!isOwn?`<button class="btn ghost sm" data-revoke-admin="${esc(cem)}">Remove admin</button>`:""}
         <button class="btn ghost sm" data-rename-person="${esc(n)}">Rename</button>
@@ -9298,7 +9299,7 @@ function renderAdmin(){
     `:`<div class="hint" style="margin:0 2px 14px;padding:10px 12px;border:1px dashed var(--line);border-radius:10px">You can <b>add &amp; place people</b> here. Team setup, storage and backups are managed by an owner-admin.</div>`}
 
     <div class="sec-title" style="margin-top:22px">People (${names.length})</div>
-    <div class="hint" style="margin:0 2px 8px">New sign-ins land in the <b>⏳ Waiting room</b> at the top — open it and hit <b>Assign teams</b> to place each person (their self-reported role is shown to help). Everyone else is grouped by team.</div>
+    <div class="hint" style="margin:0 2px 8px">New sign-ins land in the <b>⏳ Waiting room</b> at the top — open it and hit <b>Place on chart</b> to seat each person (their self-reported role is shown to help). Their team &amp; access follow from the seat. Everyone else is grouped by team.</div>
     <button class="btn ghost wide" id="adm-cleanup" style="margin:0 0 8px">🧹 Clean up people — remove first-name-only &amp; duplicate entries</button>
     <input id="adm-psearch" class="adm-search" placeholder="🔍  Search for a name…" autocomplete="off" enterkeyhint="search">
     ${peopleGroups||`<div class="empty"><span class="emoji">👤</span>No people yet.</div>`}`;
@@ -9322,7 +9323,7 @@ function renderAdmin(){
     pickAndUpload(img=>setPhotoForName(nm,{url:img.url,path:img.path}), null); });   // onDone re-renders the row; errors alert; cancel = no-op
   wrap.querySelectorAll("[data-rm-photo]").forEach(b=>b.onclick=()=>{ const nm=b.dataset.rmPhoto; if(confirm("Remove "+nm+"’s profile photo?")) setPhotoForName(nm,null); });
   wrap.querySelectorAll("[data-team-editors]").forEach(b=>b.onclick=()=>manageTeamEditors(b.dataset.teamEditors));
-  wrap.querySelectorAll("[data-assign-teams]").forEach(b=>b.onclick=()=>assignTeams(b.dataset.assignTeams));
+  wrap.querySelectorAll("[data-assign-teams]").forEach(b=>b.onclick=()=>placeOnSeat(b.dataset.assignTeams));
   // Resend the branded "set your password" invite (links expire ~1h, so this is how you re-send one).
   wrap.querySelectorAll("[data-resend-invite]").forEach(b=>b.onclick=()=>{
     const email=b.dataset.resendInvite, nm=b.dataset.resendName||"";
@@ -9337,7 +9338,13 @@ function renderAdmin(){
     const to=(prompt("Rename “"+from+"” everywhere in the app?", from)||"").trim();
     if(to && !sameName(to,from)){ renamePerson(from,to); save(); renderAdmin(); } });
   // Expand/collapse a team's people; search filters names across all groups and auto-opens matches.
-  wrap.querySelectorAll(".adm-group-head").forEach(h=>h.onclick=()=>h.parentElement.classList.toggle("open"));
+  // PERSIST which groups are open (build 286): renderAdmin() rebuilds this whole view on any company-doc write —
+  // and during onboarding new sign-ins hit the company doc every few seconds (claimName → mergeCompany), which
+  // snapped the Waiting room shut the instant you opened it ("it just closes"). Remember the open group ids in
+  // _admOpenGroups and restore them after every rebuild, so a background sync can't collapse what you opened.
+  wrap.querySelectorAll(".adm-group").forEach(g=>{ if(_admOpenGroups.has(g.getAttribute("data-group"))) g.classList.add("open"); });
+  wrap.querySelectorAll(".adm-group-head").forEach(h=>h.onclick=()=>{ const g=h.parentElement, id=g.getAttribute("data-group");
+    if(g.classList.toggle("open")) _admOpenGroups.add(id); else _admOpenGroups.delete(id); });
   { const ps=$("#adm-psearch"); if(ps) ps.oninput=()=>{ const q=ps.value.trim().toLowerCase();
       wrap.querySelectorAll(".adm-group").forEach(g=>{
         if(!q){ g.style.display=""; g.classList.remove("open"); g.querySelectorAll(".adm-row").forEach(r=>r.style.display=""); return; }
@@ -9698,21 +9705,46 @@ function addMemberWizard(){
 /* Assign which teams a person belongs to (their roster membership). Membership is what lets
    someone VIEW/switch to a team's board; on one team they're locked to it, on several they can
    switch. Owner-only (this whole Admin view is). Members are stored as {id,name}. */
-function assignTeams(name){
-  const teams=(data.teams||[]);
-  const onTeam=t=>(t.members||[]).some(m=>sameName(m.name,name));
-  openSheet(`<h2>Teams · ${esc(name)}</h2>
-    <div class="hint" style="margin:-4px 2px 12px">Tap the teams <b>${esc(name)}</b> is on. They can view &amp; switch between the teams checked here (one team = locked to it). Leadership always sees every team.</div>
-    <div class="who-list" id="at-list">${teams.length?teams.map(t=>`<button class="onb-seat ${onTeam(t)?"on":""}" data-toggle-team="${t.id}">${esc(t.name)}</button>`).join(""):'<div class="hint">No teams yet.</div>'}</div>
-    <div class="sheet-actions"><button class="btn" id="at-done">Done</button></div>`);
-  document.querySelectorAll("[data-toggle-team]").forEach(b=>b.onclick=()=>{
-    const t=teams.find(x=>x.id===b.dataset.toggleTeam); if(!t) return;
-    t.members=t.members||[];
-    if(onTeam(t)) t.members=t.members.filter(m=>!sameName(m.name,name));
-    else t.members.push({id:uid(), name});
-    save(); b.classList.toggle("on");
-  });
-  $("#at-done").onclick=()=>{ closeSheet(); renderAdmin(); };
+/* Place a person on the Accountability Chart by giving them a SEAT (build 286). Teams are chart-driven —
+   membership = where your seat sits — so the old "tick which teams" dialog wrote t.members, which teamRoster
+   IGNORES for chart-driven teams (the person never left the Waiting room). Now you pick the seat; their team,
+   responsibilities and access all follow from it. Writes merge onto the latest company doc via acPersist, so the
+   placement is never refused/reverted (the same reliable path as the chart editor). */
+function placeOnSeat(name){
+  const allSeats=()=>(data.accountability.seats||[]);
+  const label=s=>{ const nm=seatNames(s).filter(n=>!sameName(n,name)); const fac=pillarSeatOf(s.id);
+    return `${esc(s.role||"Untitled")}${nm.length?' · '+esc(nm.join(", ")):' · open'}${fac?' · <span style="color:var(--muted)">'+esc(fac.role)+'</span>':''}`; };
+  const addTo=sid=>{ const s=acSeatById(sid); if(!s) return;
+    s.names=s.names||[]; if(!s.names.some(x=>sameName(x,name))) s.names.push(name); delete s.open;
+    acPersist(arr=>{ const t=arr.find(x=>x&&x.id===sid); if(t){ t.names=t.names||[]; if(!t.names.some(x=>sameName(x,name))) t.names.push(name); delete t.open; } });
+    setSync(name+" placed in "+(s.role||"seat")+" ✓"); draw(); };
+  const removeFrom=sid=>{ const s=acSeatById(sid); if(!s) return;
+    s.names=(s.names||[]).filter(x=>!sameName(x,name));
+    acPersist(arr=>{ const t=arr.find(x=>x&&x.id===sid); if(t) t.names=(t.names||[]).filter(x=>!sameName(x,name)); });
+    setSync("Removed from "+(s.role||"seat")); draw(); };
+  function draw(){
+    const mine=seatsFor(name);
+    openSheet(`<h2>Place ${esc(name)} on the chart</h2>
+      <div class="hint" style="margin:-4px 2px 12px">Put this person in their <b>seat</b>. Their team, responsibilities and access all follow from where the seat sits on the chart — placing them here is what moves them out of the ⏳ Waiting room.</div>
+      ${mine.length
+        ? `<div class="sec-title">Currently placed in</div><div class="who-list" style="margin:0 0 14px">${mine.map(s=>`<button class="onb-seat on" data-unseat="${s.id}" title="Remove from this seat">${esc(s.role||"Seat")} ✕</button>`).join("")}</div>`
+        : `<div class="hint" style="margin:0 2px 14px;color:var(--amber)"><b>⏳ Not on the chart yet</b> — pick a seat below.</div>`}
+      <div class="field"><label>Find a seat</label><input id="place-q" placeholder="Search role, person or facility…" autocomplete="off"></div>
+      <div class="who-list" id="place-list" style="max-height:300px;overflow:auto"></div>
+      <div class="hint" style="margin:8px 2px 0">Need a brand-new seat? Add it on the Accountability Chart (Vision → Accountability), then come back and place them.</div>
+      <div class="sheet-actions"><button class="btn" id="place-done">Done</button></div>`);
+    const listEl=$("#place-list"), qi=$("#place-q");
+    const paint=()=>{ const q=(qi&&qi.value||"").trim().toLowerCase(); const mineIds=new Set(seatsFor(name).map(s=>s.id));
+      const ms=allSeats().filter(s=>s&&!mineIds.has(s.id)).filter(s=>{ if(!q) return true;
+        const hay=((s.role||"")+" "+seatNames(s).join(" ")+" "+((pillarSeatOf(s.id)||{}).role||"")).toLowerCase(); return hay.indexOf(q)>=0; }).slice(0,80);
+      listEl.innerHTML=ms.length?ms.map(s=>`<button class="onb-seat" data-place-into="${s.id}" style="text-align:left">${label(s)}</button>`).join(""):'<div class="hint">No matching seats.</div>';
+      listEl.querySelectorAll("[data-place-into]").forEach(b=>b.onclick=()=>addTo(b.dataset.placeInto)); };
+    if(qi) qi.oninput=paint;
+    paint();
+    document.querySelectorAll("[data-unseat]").forEach(b=>b.onclick=()=>removeFrom(b.dataset.unseat));
+    const d=$("#place-done"); if(d) d.onclick=()=>{ closeSheet(); renderAdmin(); };
+  }
+  draw();
 }
 /* Stage 1 of the chart-driven rework: link each existing team (with its Rocks/Scorecards) to the
    seat that runs its L10. Suggested matches are pre-filled; saving marks those seats as L10 teams.
@@ -10258,8 +10290,16 @@ function openEvalForm(name,f){
   f=f||{};   // normalize a draft that's missing fields so a partial/legacy record can't white-screen the form
   f.accountabilities=f.accountabilities||[]; f.lead=f.lead||{}; f.manage=f.manage||{};
   f.nextFocus=f.nextFocus||["","",""]; f.sigEmployee=f.sigEmployee||{}; f.sigSupervisor=f.sigSupervisor||{}; f.sigHr=f.sigHr||{};
-  f.completedDate=f.completedDate||"";
   if(!(f.sigHr.name||"").trim()) f.sigHr.name=evHrNameFor(name);   // auto-fill the facility's HR on older drafts too
+  // Auto-fill the dates to today when blank (build 285) — like the review date — so "Date completed" and the three
+  // sign-off dates are already there and don't block Mark Complete. All stay editable if a signature was a different day.
+  const _td=todayIso();
+  if(!(f.completedDate||"").trim()) f.completedDate=_td;
+  if(!(f.sigEmployee.date||"").trim()) f.sigEmployee.date=_td;
+  if(!(f.sigSupervisor.date||"").trim()) f.sigSupervisor.date=_td;
+  if(!(f.sigHr.date||"").trim()) f.sigHr.date=_td;
+  if(!(f.sigEmployee.name||"").trim()) f.sigEmployee.name=name;   // employee's own name is known from the seat
+  if(!(f.sigSupervisor.name||"").trim()) f.sigSupervisor.name=myName()||"";   // the conductor is signing as supervisor
   const rev0=(f&&f.review)||null;   // review/approval state carried on the draft
   const accHtml=f.accountabilities.map(a=>`<div class="ev-acc">
       <div class="ev-acc-top"><input class="ev-acc-text" value="${esc(a.text)}" placeholder="Accountability from the chart…"><button type="button" class="ev-acc-del" title="Remove">✕</button></div>
@@ -10405,11 +10445,22 @@ function evSupEmailFor(leadName){ const mgr=managerOf(leadName); return mgr?((em
 // Facility a person rolls up to on the chart — "Shared Services" / "Texas Facility" / "Virginia Facility",
 // or "" for company-wide/shared staff. Drives which HR specialist an eval routes to.
 function evRegionOf(personName){ const seat=(seatsFor(personName)||[])[0]; if(!seat) return ""; const p=pillarSeatOf(seat.id); return (p&&p.role)||""; }
-function evPrimaryHrEmail(region){ return (EVAL_HR_PRIMARY[region]||"").toLowerCase(); }
+// Map a person's facility (pillar role) to its HR specialist. Build 285: match by KEYWORD, not an exact string —
+// the facility seats on the live chart are "Texas Facility Operations" / "Virginia Facility Operations", which
+// never equalled the old exact keys "Texas Facility" / "Virginia Facility", so HR never pulled into any Texas or
+// Virginia eval. Keyword match is robust to seat renames; exact-key stays as a fallback for anything legacy.
+function evPrimaryHrEmail(region){
+  const r=String(region||"").toLowerCase();
+  if(/virginia/.test(r)) return "ashtyn.morgan@warriorsheart.com";
+  if(/texas/.test(r))    return "gwen.sanchez@warriorsheart.com";
+  if(/shared services/.test(r)) return "kayle.christian@warriorsheart.com";
+  return (EVAL_HR_PRIMARY[region]||"").toLowerCase();
+}
 // The HR specialist who signs off a given person's eval, chosen by the facility their seat rolls up to.
 // Used to auto-fill the HR line on the evaluation so the supervisor doesn't have to know who it is.
 function evHrNameFor(personName){
-  const e=evPrimaryHrEmail(evRegionOf(personName)); if(!e) return "";
+  let e=evPrimaryHrEmail(evRegionOf(personName));
+  if(!e) e="kayle.christian@warriorsheart.com";   // company HR default when the facility can't be resolved (company-wide / shared / no pillar) — the sign-off name is NEVER blank
   const p=(data.people||[]).find(x=>x&&(x.email||"").trim().toLowerCase()===e);
   return (p&&p.name)||EVAL_HR_NAMES[e]||"";
 }
