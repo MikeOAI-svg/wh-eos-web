@@ -290,6 +290,12 @@
   .vto-col{display:flex;flex-direction:column;gap:12px;min-width:0}
   .vto-page .vto-card{margin-bottom:0;height:100%}
   @media (max-width:900px){ .vto-vision,.vto-traction{grid-template-columns:1fr} .vto-page .vto-card{height:auto} }
+  /* V/TO draft bar (build 288) */
+  .vto-draft-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+    background:var(--card);border:1px solid var(--border);border-radius:14px;padding:10px 14px;margin:0 0 14px;font-size:13.5px;box-shadow:var(--shadow)}
+  .vto-draft-bar.on{background:linear-gradient(165deg,var(--accent),var(--accent-ink));color:#fff;border-color:transparent}
+  .vto-draft-bar.on .btn.ghost{background:rgba(255,255,255,.18);color:#fff;border-color:rgba(255,255,255,.5)}
+  .vto-draft-bar .vdb-actions{display:flex;flex-wrap:wrap;gap:7px}
   .vto-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:15px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
   .vto-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;gap:10px}
   .vto-head h3{margin:0;font-size:14px;font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:.6px}
@@ -5441,7 +5447,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=287;
+const BUILD=288;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6250,7 +6256,7 @@ function listsSig(d){
 // rebuild still fires on a real change and is skipped otherwise — same proven shape as boardSig / peopleSig / pulseSig.
 function acSig(d){ return JSON.stringify([ (d&&d.accountability)||null, (d&&d.accountabilityDraft)||null,
   ((d&&d.people)||[]).map(p=>[p&&p.name, p&&p.photo&&p.photo.url]) ]); }   // seats + draft + the names/photos the avatars show
-function vtoSig(d){ return JSON.stringify((d&&d.vto)||null); }   // V/TO (incl. facility plans + SWOT) — company-doc only
+function vtoSig(d){ return JSON.stringify([(d&&d.vto)||null,(d&&d.vtoDraft)||null]); }   // V/TO (incl. facility plans + SWOT) + the working draft — company-doc only
 // teamQuietSig: every team's full slice EXCEPT the live-meeting object (the one field that ticks every second during a
 // live L10) + the whole company doc. The cross-team roll-ups (Health, Company Rocks) use it: it STILL changes on any
 // real edit — a rock status, a scorecard cell, an issue, a member — so their numbers are never stale; it only ignores
@@ -7949,6 +7955,54 @@ const linesToArr=s=>s.split("\n").map(x=>x.trim()).filter(Boolean);
 let visionMode="vto";
 function renderVision(){ const pv=$("#printVto"); if(pv) pv.style.display=(visionMode==="vto" && canPrintVTO())?"":"none";   // V/TO print button: V/TO tab only, and only for leadership + facility leaders
   if(visionMode==="vto") renderVTO(); else renderAccountability(); }
+/* ===== V/TO DRAFT (build 288) — edit a full working COPY of the V/TO at data.vtoDraft, then Launch to replace
+   the live V/TO for everyone. Mirrors the Accountability-chart draft. vtoDoc() is the doc the V/TO SCREEN reads
+   and writes; vtoKey() is where it persists on the company doc. Reads elsewhere (search, rename, exports,
+   core-values, scorecard links) deliberately stay on the LIVE data.vto, so a draft never leaks into live views. */
+let vtoDraftMode=false;
+function vtoDoc(){ return (vtoDraftMode && data.vtoDraft) ? data.vtoDraft : (data.vto||(data.vto={})); }
+function vtoKey(){ return vtoDraftMode ? "vtoDraft" : "vto"; }
+function canDraftVto(){ return canEditCompany(); }   // leadership only, same as editing the V/TO
+function beginVtoDraft(){ if(!canDraftVto()) return;
+  if(!data.vtoDraft) data.vtoDraft=JSON.parse(JSON.stringify(data.vto||{}));   // seed the draft from the CURRENT V/TO so you just edit what's changed
+  vtoDraftMode=true;
+  const snap=JSON.parse(JSON.stringify(data.vtoDraft));
+  mergeCompany(comp=>{ comp.vtoDraft=snap; });   // persist the FULL draft first so later surgical merges have it to build on
+  renderVision(); setSync("V/TO draft started — edit freely, then Launch when ready");
+}
+function publishVtoDraft(){ if(!canDraftVto()||!data.vtoDraft) return;
+  if(!confirm("Launch this draft as the live V/TO?\n\nIt replaces the current V/TO for everyone.")) return;
+  data.vto=JSON.parse(JSON.stringify(data.vtoDraft)); delete data.vtoDraft; vtoDraftMode=false;
+  const snap=JSON.parse(JSON.stringify(data.vto));
+  mergeCompany(comp=>{ comp.vto=snap; delete comp.vtoDraft; });   // swap live←draft and clear the draft, in one guarded write
+  renderVision(); setSync("Draft launched as the live V/TO ✓");
+}
+function discardVtoDraft(){ if(!canDraftVto()||!data.vtoDraft) return;
+  if(!confirm("Discard this V/TO draft? The live V/TO is unchanged.")) return;
+  delete data.vtoDraft; vtoDraftMode=false;
+  mergeCompany(comp=>{ delete comp.vtoDraft; });
+  renderVision(); setSync("V/TO draft discarded");
+}
+function vtoDraftBanner(){
+  if(!canDraftVto()) return "";
+  if(vtoDraftMode) return `<div class="vto-draft-bar on">
+      <span>✏️ <b>Editing a DRAFT</b> of the V/TO — nothing here goes live until you Launch.</span>
+      <span class="vdb-actions"><button class="btn sm" data-vto-launch>🚀 Launch draft</button><button class="btn ghost sm" data-vto-viewlive>View live</button><button class="btn ghost sm" data-vto-discard>Discard</button></span></div>`;
+  if(data.vtoDraft) return `<div class="vto-draft-bar">
+      <span>📝 A <b>V/TO draft</b> is in progress — the live V/TO below is unchanged.</span>
+      <span class="vdb-actions"><button class="btn sm" data-vto-editdraft>Edit draft</button><button class="btn ghost sm" data-vto-discard>Discard</button></span></div>`;
+  return `<div class="vto-draft-bar">
+      <span>Revise the V/TO without changing what the team sees — work in a draft, then launch when ready.</span>
+      <span class="vdb-actions"><button class="btn sm" data-vto-startdraft>＋ Create a draft</button></span></div>`;
+}
+function wireVtoDraftBar(wrap){
+  const on=(sel,fn)=>{ const b=wrap.querySelector(sel); if(b) b.onclick=fn; };
+  on("[data-vto-startdraft]", beginVtoDraft);
+  on("[data-vto-editdraft]", ()=>{ vtoDraftMode=true; renderVision(); });
+  on("[data-vto-viewlive]", ()=>{ vtoDraftMode=false; renderVision(); });
+  on("[data-vto-launch]", publishVtoDraft);
+  on("[data-vto-discard]", discardVtoDraft);
+}
 
 /* ===== Printable Company Snapshot (Company Health + V/TO + Accountability Chart) =====
    Assembles a paper-styled document into #printDoc and opens the browser print dialog
@@ -10681,7 +10735,8 @@ function popToasts(list){
   function drop(el){ if(!el.parentNode) return; el.classList.add("out"); setTimeout(()=>el.remove(),220); }
 }
 function renderVTO(){
-  const v=data.vto, wrap=$("#visionWrap");
+  if(vtoDraftMode && !data.vtoDraft) vtoDraftMode=false;   // draft launched/discarded elsewhere → fall back to live
+  const v=vtoDoc(), wrap=$("#visionWrap");
   const list=a=>(a&&a.length)?'<ul class="vto-list">'+a.map(x=>`<li>${esc(itemText(x))}</li>`).join("")+'</ul>':'<div class="vto-meta">—</div>';
   const checklist=(a,sec)=>(a&&a.length)?'<ul class="vto-check">'+a.map((it,idx)=>
       `<li class="${itemDone(it)?"done":""}">
@@ -10692,6 +10747,7 @@ function renderVTO(){
   // Confidential Revenue/Profit line — rendered only for those allowed to see it (canSeeFinancials).
   const fin=o=>canSeeFinancials()?`<div class="vto-meta vto-fin">🔒 Revenue: <b>${esc(o&&o.revenue)||"—"}</b> · Profit: <b>${esc(o&&o.profit)||"—"}</b></div>`:"";
   wrap.innerHTML=`
+   ${vtoDraftBanner()}
    <div class="vto-side-lbl">VISION</div>
    <div class="vto-page vto-vision"><div class="vto-col">
    ${vtoCard("coreValues","Core Values",list(v.coreValues))}
@@ -10729,14 +10785,15 @@ function renderVTO(){
    ${vtoCard("collectiveGoals","Collective Company Goals",checklist(v.collectiveGoals,"collectiveGoals"))}
    ${canSeeSwot()?swotCardHtml(v.swot):""}
    ${canSeeFinancials()?`<div class="vto-card rpm-card"><h3>🔒 RPM — Revenue · Profit · Measurables <button class="vto-editbtn" data-rpm-edit="1">Edit</button></h3>${rpmTableHtml()}</div>`:""}`;
+  wireVtoDraftBar(wrap);
   wrap.querySelectorAll("[data-vto-edit]").forEach(b=>b.onclick=()=>editVTO(b.dataset.vtoEdit));
   { const rb=wrap.querySelector("[data-rpm-edit]"); if(rb) rb.onclick=editRPM; }
   if(canEditCompany()) wrap.querySelectorAll("[data-check-sec]").forEach(b=>{ b.style.cursor="pointer"; b.onclick=()=>{
     const sec=b.dataset.checkSec, i=+b.dataset.checkI;
-    const arr=getVtoList(data.vto,sec).slice(), it=arr[i];
+    const arr=getVtoList(vtoDoc(),sec).slice(), it=arr[i];
     arr[i]=(it&&typeof it==="object")?Object.assign({},it,{done:!it.done}):{text:it||"",done:true,owner:""};
-    setVtoList(data.vto,sec,arr);
-    mergeCompany(comp=>{ comp.vto=comp.vto||{}; setVtoList(comp.vto, sec, JSON.parse(JSON.stringify(arr))); });   // merge only this V/TO list so a concurrent sync can't revert the tick
+    setVtoList(vtoDoc(),sec,arr);
+    mergeCompany(comp=>{ const vt=comp[vtoKey()]=comp[vtoKey()]||JSON.parse(JSON.stringify(vtoDoc())); setVtoList(vt, sec, JSON.parse(JSON.stringify(arr))); });   // merge only this V/TO list (live or draft) so a concurrent sync can't revert the tick
     renderVTO();
   }; });
   // SWOT — add (button or Enter in the field) + remove, each item-merged so concurrent contributors don't clobber.
@@ -10750,14 +10807,14 @@ function renderVTO(){
 /* RPM — confidential Revenue / Profit / Profit% / Measurables, this quarter + next-quarter prediction.
    Shared by the on-screen card and the print packet; gated by canSeeFinancials everywhere it appears. */
 function rpmTableHtml(){
-  const r=(data.vto&&data.vto.rpm)||{}, c=r.current||{}, n=r.next||{};
+  const r=(vtoDoc().rpm)||{}, c=r.current||{}, n=r.next||{};
   const row=(lbl,key)=>`<tr><td class="rpm-l">${lbl}</td><td>${esc(c[key])||"—"}</td><td>${esc(n[key])||"—"}</td></tr>`;
   return `<table class="rpm-tbl"><thead><tr><th></th><th>This Quarter</th><th>Next Qtr · Prediction</th></tr></thead><tbody>
     ${row("Revenue","revenue")}${row("Profit","profit")}${row("Profit %","profitPct")}${row("Measurables","measurables")}</tbody></table>`;
 }
 function editRPM(){
   if(!canSeeFinancials()) return;
-  data.vto.rpm=data.vto.rpm||{}; const c=data.vto.rpm.current||{}, n=data.vto.rpm.next||{};
+  vtoDoc().rpm=vtoDoc().rpm||{}; const c=vtoDoc().rpm.current||{}, n=vtoDoc().rpm.next||{};
   const f=(id,val,ph)=>`<input id="${id}" value="${esc(val)}" placeholder="${esc(ph)}">`;
   openSheet(`<h2>RPM — Revenue · Profit · Measurables</h2>
     <div class="hint" style="margin:-4px 2px 12px">🔒 Confidential — visible only to Admin, Visionary, Integrator &amp; the Shared Services leader.</div>
@@ -10785,9 +10842,10 @@ function editRPM(){
   ["rpm-nr","rpm-np"].forEach(id=>{ const e=$("#"+id); if(e) e.oninput=()=>calcPct("rpm-nr","rpm-np","rpm-npp"); });
   $("#rpm-cancel").onclick=closeSheet;
   $("#rpm-save").onclick=()=>{
-    data.vto.rpm={ current:{revenue:$("#rpm-cr").value.trim(),profit:$("#rpm-cp").value.trim(),profitPct:$("#rpm-cpp").value.trim(),measurables:$("#rpm-cm").value.trim()},
+    vtoDoc().rpm={ current:{revenue:$("#rpm-cr").value.trim(),profit:$("#rpm-cp").value.trim(),profitPct:$("#rpm-cpp").value.trim(),measurables:$("#rpm-cm").value.trim()},
                    next:{revenue:$("#rpm-nr").value.trim(),profit:$("#rpm-np").value.trim(),profitPct:$("#rpm-npp").value.trim(),measurables:$("#rpm-nm").value.trim()} };
-    mergeCompany(comp=>{ comp.vto=comp.vto||{}; comp.vto.rpm=JSON.parse(JSON.stringify(data.vto.rpm)); }); closeSheet(); renderVTO(); setSync("RPM saved");
+    const rpmSnap=JSON.parse(JSON.stringify(vtoDoc().rpm));
+    mergeCompany(comp=>{ const vt=comp[vtoKey()]=comp[vtoKey()]||JSON.parse(JSON.stringify(vtoDoc())); vt.rpm=rpmSnap; }); closeSheet(); renderVTO(); setSync("RPM saved");
   };
 }
 /* Editor rows: text + owner. `done` rides on the row itself (data-done) rather than
@@ -10851,20 +10909,20 @@ function swotCardHtml(sw){
 function swotAdd(quad, text){
   if(!canSeeSwot()) return; const t=(text||"").trim(); if(!t) return;
   const entry={ id:uid(), text:t, by:(myName()||myEmail()||""), at:Date.now() };
-  data.vto.swot=data.vto.swot||{}; data.vto.swot[quad]=data.vto.swot[quad]||[]; data.vto.swot[quad].push(entry);
-  mergeCompany(comp=>{ comp.vto=comp.vto||{}; comp.vto.swot=comp.vto.swot||{}; comp.vto.swot[quad]=comp.vto.swot[quad]||[];
-    if(!comp.vto.swot[quad].some(x=>x&&x.id===entry.id)) comp.vto.swot[quad].push(entry); });   // merge my entry — never a blind full-SWOT overwrite
+  const vd=vtoDoc(); vd.swot=vd.swot||{}; vd.swot[quad]=vd.swot[quad]||[]; vd.swot[quad].push(entry);
+  mergeCompany(comp=>{ const vt=comp[vtoKey()]=comp[vtoKey()]||JSON.parse(JSON.stringify(vtoDoc())); vt.swot=vt.swot||{}; vt.swot[quad]=vt.swot[quad]||[];
+    if(!vt.swot[quad].some(x=>x&&x.id===entry.id)) vt.swot[quad].push(entry); });   // merge my entry — never a blind full-SWOT overwrite
   renderVTO();
 }
 function swotRemove(quad, id){
   if(!canSeeSwot()) return;
-  data.vto.swot=data.vto.swot||{}; data.vto.swot[quad]=(data.vto.swot[quad]||[]).filter(x=>x&&x.id!==id);
-  mergeCompany(comp=>{ comp.vto=comp.vto||{}; comp.vto.swot=comp.vto.swot||{}; comp.vto.swot[quad]=(comp.vto.swot[quad]||[]).filter(x=>x&&x.id!==id); });
+  const vd=vtoDoc(); vd.swot=vd.swot||{}; vd.swot[quad]=(vd.swot[quad]||[]).filter(x=>x&&x.id!==id);
+  mergeCompany(comp=>{ const vt=comp[vtoKey()]=comp[vtoKey()]||JSON.parse(JSON.stringify(vtoDoc())); vt.swot=vt.swot||{}; vt.swot[quad]=(vt.swot[quad]||[]).filter(x=>x&&x.id!==id); });
   renderVTO();
 }
 function editVTO(key){
   if(!canEditCompany()) return;
-  const v=data.vto; let body="", commit;
+  const v=vtoDoc(); let body="", commit;
   if(key==="coreValues"){
     body=`<div class="field"><label>Core Values (one per line)</label><textarea id="e1" rows="7">${esc(arrToLines(v.coreValues))}</textarea></div>`;
     commit=()=>{ v.coreValues=linesToArr($("#e1").value); };
@@ -10906,7 +10964,7 @@ function editVTO(key){
   }
   openSheet(`<h2>Edit — ${VTO_TITLES[key]||key}</h2>${body}<div class="sheet-actions"><button class="btn ghost" id="e-cancel">Cancel</button><button class="btn" id="e-save">Save</button></div>`);
   wireItemRows();
-  $("#e-save").onclick=()=>{ commit(); mergeCompany(comp=>{ comp.vto=JSON.parse(JSON.stringify(data.vto)); }); closeSheet(); renderVTO(); };   // merge V/TO onto latest company doc (was plain save → could revert)
+  $("#e-save").onclick=()=>{ commit(); const snap=JSON.parse(JSON.stringify(vtoDoc())); mergeCompany(comp=>{ comp[vtoKey()]=snap; }); closeSheet(); renderVTO(); };   // merge V/TO (live or draft) onto latest company doc (was plain save → could revert)
   $("#e-cancel").onclick=closeSheet;
 }
 
@@ -16274,7 +16332,7 @@ let currentView="scorecard";
 function switchView(v){
   const prevView=currentView;
   if(v!=="vision" && typeof acMoveId!=="undefined" && acMoveId){ acMoveId=null; acHideMoveBanner(); }   // end an in-progress seat Move when leaving the chart
-  if(v!=="vision") acDraftMode=false;              // draft chart is confined to the chart view — exit it on navigate-away
+  if(v!=="vision"){ acDraftMode=false; vtoDraftMode=false; }   // drafts are confined to the Vision view — return to live on navigate-away (the draft data persists)
   if(v==="huddle" && !huddlesForUser().length && !canManageHuddles()) v="l10";   // no huddle access → fall back
   if(v==="admin" && !canManagePeople()) v="setup";   // the onboarding permission opens a TRIMMED Admin tab; full admins see everything
   if(v==="health" && !canSeeHealth()) v="vision"; // same for the leadership dashboard
