@@ -5447,7 +5447,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=288;
+const BUILD=289;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -10431,8 +10431,16 @@ function openEvalForm(name,f){
     r.draft=null;
     if(r.hireDate){ const base=r.nextDue||nextAnniversary(r.hireDate,todayIso());
       r.nextDue=nextAnniversary(r.hireDate, addDaysIso(base,1));
-      const kk=evNameKey(name); data.evalDone=data.evalDone||{}; data.evalDone[kk]=base;   // record the completed cycle company-wide so the Branch roster knows (viewers can't read this confidential file)
-      mergeCompany(comp=>{ comp.evalDone=comp.evalDone||{}; comp.evalDone[kk]=base; }); }
+      const kk=evNameKey(name);
+      // Stamp the company-wide "done" flag with the SAME cycle the Branch roster / HR view check against —
+      // currentEvalDue() from the COMPANY hire date — not this eval-file's own nextDue (build 289). The old code
+      // stamped `base` (file-relative); if the company hire date and the eval-file hire date ever diverged, the
+      // stamped cycle was < the roster's expected cycle, so a FILED eval still read as OVERDUE for the dept leader
+      // and HR. markEvalDone already uses currentEvalDue — this aligns completion with it. Fallback to base when
+      // there's no company hire date to read.
+      const cyc=currentEvalDue(personHireDate(name), todayIso()) || base;
+      data.evalDone=data.evalDone||{}; data.evalDone[kk]=cyc;   // record the completed cycle company-wide so the Branch roster knows (viewers can't read this confidential file)
+      mergeCompany(comp=>{ comp.evalDone=comp.evalDone||{}; comp.evalDone[kk]=cyc; }); }
     saveEvals(); renderEvals(); setSync("Evaluation filed ✓");
     const filed=r.history[r.history.length-1];
     evalRecordSheet(name, filed);   // open the filed record immediately — it has a "⬇ Download PDF" button so the supervisor can print/sign it right away
