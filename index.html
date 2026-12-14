@@ -814,7 +814,7 @@
 
   /* ---------- modal sheet ---------- */
   .modal{position:fixed;inset:0;background:rgba(10,12,20,.56);backdrop-filter:blur(6px) saturate(1.05);display:none;
-    align-items:flex-end;z-index:60}
+    align-items:flex-end;z-index:75}   /* build 292: ABOVE the mobile nav drawer (70) + its scrim (65) — at <900px widths (iPad / narrow window) an open drawer painted over every pop-up sheet */
   .modal.open{display:flex;animation:fade .2s ease}
   .sheet{background:var(--bg);width:100%;border-radius:22px 22px 0 0;padding:18px 16px calc(var(--safe-bottom) + 18px);
     max-height:90dvh;overflow-y:auto;animation:up .28s cubic-bezier(.2,.9,.3,1);box-shadow:0 -12px 40px -12px rgba(0,0,0,.3)}
@@ -5447,7 +5447,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=291;
+const BUILD=292;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -16470,7 +16470,8 @@ document.querySelectorAll("#view-huddle .subtabs button").forEach(b=>b.onclick=(
 });
 
 /* ================= MODAL ================= */
-function openSheet(html){ $("#sheet").innerHTML='<div class="grip"></div>'+html; $("#modal").classList.add("open"); }
+function openSheet(html){ document.body.classList.remove("nav-open");   // build 292: a sheet always closes the mobile menu drawer so the two never stack
+  $("#sheet").innerHTML='<div class="grip"></div>'+html; $("#modal").classList.add("open"); }
 function closeSheet(){ $("#modal").classList.remove("open"); }
 $("#modal").addEventListener("click",e=>{ if(e.target.id==="modal") closeSheet(); });
 
