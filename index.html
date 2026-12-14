@@ -5447,7 +5447,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=289;
+const BUILD=290;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6762,6 +6762,18 @@ function hireDue(name){ const k=evNameKey(name), r=(evalData.reports||{})[k], hi
   const done=(data.evalDone||{})[k];
   if(done && hire) return nextAnniversary(hire, addDaysIso(done,1));   // user marked THIS cycle reviewed → next anniversary after it
   return evalDueFromHire(hire); }                                  // else: current-cycle window default
+// Due date for a person as seen from ONE eval file `r` (a supervisor's own, or one HR is browsing) — build 290.
+// Only a FILED eval (history) earns the file's own rolled-forward nextDue. Otherwise the file's nextDue is just a
+// cached reminder that can go stale (e.g. a "Reviewed this year" later undone elsewhere left Raelyn's file saying
+// Miranda Klein was due 12/5/2027 with nothing filed, while the roster said overdue) — so we use the SAME rule the
+// company roster uses: company hire date + the company-wide evalDone flag + the current-cycle window.
+function evFileDue(name, r){
+  if(r && (r.history||[]).length && r.nextDue) return r.nextDue;
+  const k=evNameKey(name), hire=(data.hireDates||{})[k] || (r&&r.hireDate) || "";
+  if(!hire) return (r&&r.nextDue)||"";
+  const done=(data.evalDone||{})[k];
+  if(done && done>=currentEvalDue(hire, todayIso())) return nextAnniversary(hire, addDaysIso(done,1));
+  return evalDueFromHire(hire); }
 // Did the current review cycle already get handled — marked "reviewed this year" OR a full eval filed this cycle?
 function evalCycleDone(name){ const k=evNameKey(name), hire=personHireDate(name); if(!hire) return false;
   const cur=currentEvalDue(hire, todayIso()), done=(data.evalDone||{})[k];
@@ -10094,13 +10106,14 @@ function myNotes(){
   // Annual performance evaluations coming due for my direct reports — 30 / 15 / 7 / 1-day windows,
   // plus overdue. Each window fires its own note once (id encodes the tier + this cycle's due date).
   if(evalData&&evalData.reports){ evalConductees().forEach(rn=>{
-    const r=evalData.reports[evNameKey(rn)]; if(!r||!r.hireDate||!r.nextDue) return;
-    const tier=evalTier(r.nextDue); if(!tier) return;
-    const d=daysUntilIso(r.nextDue);
+    const r=evalData.reports[evNameKey(rn)]; if(!r||!r.hireDate) return;
+    const due=evFileDue(rn, r); if(!due) return;   // build 290: never trust a stale unfiled nextDue
+    const tier=evalTier(due); if(!tier) return;
+    const d=daysUntilIso(due);
     const when=d<0?("overdue by "+(-d)+" day"+(-d===1?"":"s")):d<=1?"due within 24 hours":("due in "+d+" days");
-    out.push({ id:"eval:"+evNameKey(rn)+":"+r.nextDue+":"+tier, icon:d<0?"⚠️":"📝",
+    out.push({ id:"eval:"+evNameKey(rn)+":"+due+":"+tier, icon:d<0?"⚠️":"📝",
       title:"Annual evaluation "+(d<0?"OVERDUE":"due")+" — "+r.name,
-      sub:"Performance review "+when+" · hire anniversary "+fmtShort(r.nextDue)+" · tap to evaluate", view:"evals" }); }); }
+      sub:"Performance review "+when+" · hire anniversary "+fmtShort(due)+" · tap to evaluate", view:"evals" }); }); }
   // Shout-outs you were tagged in (build 266) — the recognized person gets a bell badge + a one-time toast,
   // and tapping it opens the Wins Wall. Limited to the last 14 days so the badge decays on its own (the Wall
   // is the permanent record); never notifies you of your own shout-out.
@@ -10259,7 +10272,7 @@ function evalGuide(){
 function evalReportRow(name){
   const r=evalData.reports[evNameKey(name)]||{};
   const seat=(seatsFor(name)[0]||{}).role||"";
-  const hire=r.hireDate||"", due=r.nextDue||"", d=due?daysUntilIso(due):null, tier=due?evalTier(due):null;
+  const hire=r.hireDate||"", due=evFileDue(name, r), d=due?daysUntilIso(due):null, tier=due?evalTier(due):null;   // build 290
   const nHist=(r.history||[]).length;
   let pill;
   if(!hire) pill=`<span class="ev-pill set">Set hire date</span>`;
@@ -10429,7 +10442,9 @@ function openEvalForm(name,f){
     const r=evalReport(name);
     r.history=r.history||[]; r.history.push(Object.assign({completedBy:myName()||myEmail()}, form, {completedAt:form.completedDate}));
     r.draft=null;
-    if(r.hireDate){ const base=r.nextDue||nextAnniversary(r.hireDate,todayIso());
+    // build 290: on the FIRST filing, roll forward from the cycle actually owed (company hire date), not a stale
+    // unfiled nextDue — otherwise a file that wrongly said "next year" would schedule the following review 2 years out.
+    if(r.hireDate){ const base=(r.history.length>1 && r.nextDue) ? r.nextDue : (currentEvalDue(personHireDate(name)||r.hireDate, todayIso()) || r.nextDue || nextAnniversary(r.hireDate,todayIso()));
       r.nextDue=nextAnniversary(r.hireDate, addDaysIso(base,1));
       const kk=evNameKey(name);
       // Stamp the company-wide "done" flag with the SAME cycle the Branch roster / HR view check against —
@@ -10651,7 +10666,7 @@ function evalHRRoster(){
       const hist=(r.history||[]);
       hist.forEach(rec=>{ const yr=String(rec.completedAt||rec.reviewDate||"").slice(0,4);
         entries.push({ kind:"filed", name:nm, year:yr, rec, sup:d.email, region, due:"", d:null }); });
-      if(!hist.length) entries.push({ kind:"none", name:nm, year:"", rec:null, sup:d.email, region, due:r.nextDue||"", d:r.nextDue?daysUntilIso(r.nextDue):null });
+      if(!hist.length) entries.push({ kind:"none", name:nm, year:"", rec:null, sup:d.email, region, due:evFileDue(nm, r), d:(()=>{ const x=evFileDue(nm, r); return x?daysUntilIso(x):null; })() });   // build 290
       const stg=evLiveStage(r);
       if(stg) pipeline.push({ name:nm, sup:d.email, supName:evSupName(d.email), region, stage:stg, rep:r, reportKey:k, rev:(r.draft&&r.draft.review)||null });
     }); });
