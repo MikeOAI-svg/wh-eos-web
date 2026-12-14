@@ -5447,7 +5447,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=290;
+const BUILD=291;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -10670,6 +10670,22 @@ function evalHRRoster(){
       const stg=evLiveStage(r);
       if(stg) pipeline.push({ name:nm, sup:d.email, supName:evSupName(d.email), region, stage:stg, rep:r, reportKey:k, rev:(r.draft&&r.draft.review)||null });
     }); });
+    // build 291: ONE "nothing on file" row per PERSON. Every supervisor/leader/HR file that holds someone used to add
+    // its own row (Miranda Klein showed 4× — Brandee, Christine, Raelyn, Gwen), reading like 4 reviews owed. Merge
+    // them: name the conductor (their direct manager's file when present) and list the rest as "also visible to".
+    // If ANY file already has a filed record for the person, their filed rows speak for them — drop the empty rows.
+    { const filedKeys=new Set(entries.filter(x=>x.kind==="filed").map(x=>evNameKey(x.name)));
+      const groups=new Map();
+      entries.filter(x=>x.kind==="none").forEach(x=>{ const k=evNameKey(x.name); if(filedKeys.has(k)) return;
+        if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(x); });
+      const merged=[];
+      groups.forEach(list=>{ const nm=list[0].name, mgr=managerOf(nm);
+        const lead=list.find(x=>mgr && sameName(evSupName(x.sup), mgr)) || list[0];
+        const due=evFileDue(nm, null) || lead.due;
+        merged.push(Object.assign({}, lead, { due, d:due?daysUntilIso(due):null, region:list.map(x=>x.region).find(Boolean)||"",
+          supName:evSupName(lead.sup), others:list.filter(x=>x!==lead).map(x=>evSupName(x.sup)) })); });
+      for(let i=entries.length-1;i>=0;i--) if(entries[i].kind==="none") entries.splice(i,1);
+      entries.push(...merged); }
     // Name A→Z, then most-recent year first; a person with nothing on file sorts after their filed rows.
     entries.sort((a,b)=>{ const an=a.name.toLowerCase(), bn=b.name.toLowerCase(); if(an<bn) return -1; if(an>bn) return 1; return String(b.year).localeCompare(String(a.year)); });
 
@@ -10692,7 +10708,7 @@ function evalHRRoster(){
       if(x.kind==="filed"){ right=`<span class="ev-pill ok">PDF ›</span>`;
         meta=`${x.region?esc(x.region)+" · ":""}filed ${esc(fmtLong(x.rec.completedAt||x.rec.reviewDate))} · supervisor: ${esc(x.sup)}`; }
       else { right = x.d==null?`<span class="ev-pill set">no date</span>`:x.d<0?`<span class="ev-pill over">Overdue ${-x.d}d</span>`:evalTier(x.due)?`<span class="ev-pill due">Due ${x.d}d</span>`:`<span class="ev-pill ok">${fmtShort(x.due)}</span>`;
-        meta=`${x.region?esc(x.region)+" · ":""}no evaluation on file yet · supervisor: ${esc(x.sup)}`; }
+        meta=`${x.region?esc(x.region)+" · ":""}no evaluation on file yet · conducted by: ${esc(x.supName||x.sup)}${(x.others||[]).length?` · also visible to: ${esc(x.others.join(", "))}`:""}`; }   // build 291
       const title=`${esc(x.name)}${x.kind==="filed"?` <span class="hr-yr">${esc(x.year||"—")}</span>`:""}`;
       return `<div class="ev-row${x.kind==="filed"?" hrclick":""}" data-hr="${i}"><div class="ev-main"><div class="ev-name">${title}</div><div class="ev-meta">${meta}</div></div><div class="ev-right">${right}</div></div>`; };
 
