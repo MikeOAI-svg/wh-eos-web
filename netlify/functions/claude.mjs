@@ -21,7 +21,7 @@ const TASKS = {
     const owner = String(p.owner || "").slice(0, 120);
     const notes = String(p.context || "").slice(0, 2000);
     return {
-      maxTokens: 1024,
+      maxTokens: 2000,   // build 293: was 1024 — room so a long Rock + 5 milestones never gets cut off mid-JSON
       system: "You are an expert EOS (Entrepreneurial Operating System / Traction) implementer helping a leadership team write a strong quarterly Rock — a single, specific 90-day priority owned by one person. Favor a concrete, measurable outcome over a vague activity. Reply with ONLY a JSON object — no prose, no markdown, no code fences.",
       user: `Turn this rough Rock idea into a sharp, SMART Rock.\n\nRough idea: ${idea}\nOwner: ${owner || "(unassigned)"}\n${notes ? `Notes already written:\n${notes}\n` : ""}\nReturn JSON shaped EXACTLY like:\n{"title":"<punchy Rock title, 70 chars or fewer>","smart":{"s":"Specific — what exactly will be true","m":"Measurable — the number/target that proves it's done","a":"Achievable — realistic in 90 days","rel":"Relevant — why it matters to the company","t":"Time-bound — the key dates"},"milestones":[{"text":"<checkpoint>"}]}\nGive 3–5 milestones. Keep each SMART field to one or two sentences.`
     };

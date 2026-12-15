@@ -5447,7 +5447,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=292;
+const BUILD=293;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -7732,7 +7732,27 @@ function aiParseJSON(text){                    // model is told to return raw JS
   let s=String(text||"").trim();
   const fence=s.match(/```(?:json)?\s*([\s\S]*?)```/i); if(fence) s=fence[1].trim();
   const a=s.indexOf("{"), b=s.lastIndexOf("}"); if(a>=0&&b>a) s=s.slice(a,b+1);
-  return JSON.parse(s);
+  try{ return JSON.parse(s); }catch(e){}
+  // build 293: REPAIR a slightly-off reply instead of showing the raw parser error ("Expected ',' or ']' after array
+  // element in JSON at position 1430" on Sharpen with AI). Two real failure shapes: (1) a missing comma between
+  // list items — {"text":"a"} {"text":"b"}; (2) a reply cut off mid-list, which the slice-to-last-"}" above turns
+  // into an unclosed array. Fix commas, then try closing whatever brackets are left open, trimming back to the
+  // last complete value if needed.
+  const fixed=s.replace(/\}\s*\{/g,"},{").replace(/\]\s*\[/g,"],[").replace(/"\s*\n\s*"/g,'","').replace(/,\s*([\]}])/g,"$1");
+  try{ return JSON.parse(fixed); }catch(e){}
+  const closeUp=str=>{ const st=[]; let inS=false, esc=false;
+    for(const c of str){ if(inS){ if(esc) esc=false; else if(c==="\\") esc=true; else if(c==='"') inS=false; continue; }
+      if(c==='"') inS=true; else if(c==="{"||c==="[") st.push(c==="{"?"}":"]"); else if(c==="}"||c==="]") st.pop(); }
+    return inS?null:str.replace(/[,:\s]+$/,"")+st.reverse().join(""); };
+  for(let i=fixed.length, tries=0; i>0 && tries<400; i--){ const ch=fixed[i-1]; if(ch!=="}"&&ch!=="]"&&ch!=='"') continue; tries++;
+    const cand=closeUp(fixed.slice(0,i)); if(!cand) continue;
+    try{ const j=JSON.parse(cand); if(j&&typeof j==="object") return j; }catch(e){} }
+  throw new Error("The AI's answer came back garbled — tap the button again.");
+}
+// build 293: call an AI task that returns JSON, retrying ONCE with a fresh request if the reply can't be read.
+async function aiCallJSON(task, payload){
+  try{ return aiParseJSON(await aiCall(task, payload)); }
+  catch(e){ if(!/garbled/.test((e&&e.message)||"")) throw e; return aiParseJSON(await aiCall(task, payload)); }
 }
 async function aiRun(btn, statusEl, workingMsg, fn){   // shared button spinner + error handling
   if(!btn) return; const label=btn.textContent; btn.disabled=true; btn.textContent="✨ Thinking…";
@@ -7830,8 +7850,7 @@ function editRock(id){
       if(!idea){ $("#r-title").focus(); throw new Error("Type a rough idea in the title first."); }
       const parts=[]; const add=(l,sel)=>{ const v=($(sel).value||"").trim(); if(v) parts.push(l+": "+v); };
       add("Specific","#r-s"); add("Measurable","#r-m"); add("Achievable","#r-a"); add("Relevant","#r-rel"); add("Time-bound","#r-t");
-      const text=await aiCall("sharpen_rock",{ idea, owner:($("#r-owner").value||""), context:parts.join("\n") });
-      const j=aiParseJSON(text);
+      const j=await aiCallJSON("sharpen_rock",{ idea, owner:($("#r-owner").value||""), context:parts.join("\n") });   // build 293: repair + one retry
       if(j.title) $("#r-title").value=j.title;
       if(j.smart){ const S=j.smart; if(S.s)$("#r-s").value=S.s; if(S.m)$("#r-m").value=S.m; if(S.a)$("#r-a").value=S.a; if(S.rel)$("#r-rel").value=S.rel; if(S.t)$("#r-t").value=S.t; }
       if(Array.isArray(j.milestones)) j.milestones.forEach(m=>{ const t=((m&&(m.text||m.name))||"").trim(); if(t && !msWork.some(x=>x.text===t)) msWork.push({id:uid(),text:t,due:"",done:false}); });
