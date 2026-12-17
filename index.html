@@ -5486,7 +5486,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=295;
+const BUILD=296;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -16215,7 +16215,8 @@ const TITLES={scorecard:["Scorecard","13-week measurables"],rocks:["Rocks","Quar
   recruiting:["Recruiting","Hiring pipeline & candidates"],
   guide:["Guide","How to use your Operating System"],
   wins:["Wins & Shout-Outs","Recognition & celebrations"],
-  pulse:["Meeting Pulse","Our company meeting rhythm"]};
+  pulse:["Meeting Pulse","Our company meeting rhythm"],
+  bigpic:["Big Picture","What's due & stuck by department"]};
 function refreshHeader(){ /* team name in sub of scorecard */ }
 // Top-right signed-in staff name (initials avatar + name). Runs from switchView, so it fills in as
 // soon as the person is placed (has a name in data.people) and on every nav/sync. Hidden before sign-in.
@@ -16549,7 +16550,7 @@ function switchView(v){
   refreshAdminNav();
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));
   document.querySelectorAll(".view").forEach(sec=>sec.classList.toggle("active",sec.id==="view-"+v));
-  $("#viewTitle").textContent=TITLES[v][0];
+  $("#viewTitle").textContent=(TITLES[v]||[v])[0];   // never throw on a view missing from TITLES (that blanks the whole tab)
   $("#viewSub").textContent=(v==="vision")?"Company-wide · V/TO & Accountability"
                           :(v==="tools")?"Company-wide · how we run Warriors Heart"
                           :(v==="proven")?"Company-wide · 1 Million Warriors Home"
