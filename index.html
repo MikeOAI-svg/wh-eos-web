@@ -5486,7 +5486,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=296;
+const BUILD=297;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -12498,10 +12498,22 @@ function bpAgeLabel(td){ const today=todayIso();
   if(td.created){ const a=bpDaysAgo(td.created); return `${a}d old · no due date`; }
   return "no due date"; }
 let _bigPicOpen=new Set();
+let bigpicFac=null;   // facility filter: null = not yet initialized · "" = Company (all facilities) · else a facility seat id
 function renderBigPic(){
   const wrap=$("#bigpicWrap"); if(!wrap) return;
   if(!canSeeHealth()){ wrap.innerHTML=`<div class="empty"><span class="emoji">🔒</span>This board is for the Visionary, the Integrator and the facility leaders.</div>`; return; }
-  const teams=(data.teams||[]).filter(t=>t&&canSeeTeam(t));
+  // FACILITY SCOPING (build 296) — mirrors Cabana Boy: a facility leader (Christina/Texas, Jason/Virginia) is LOCKED
+  // to their own facility; the owner / Visionary / Integrator (see-all) default to THEIR facility if they have one
+  // (so Michael opens on Shared Services) but can switch to Company or any other facility.
+  const seeAll=canSeeAllPillars();
+  const mine=myPillarIds();
+  const facs=seeAll?acFunctionSeats():acFunctionSeats().filter(s=>mine.has(s.id));
+  if(bigpicFac===null) bigpicFac = mine.size ? [...mine][0] : "";   // first open: your own facility; no pillar (Visionary/Integrator) → Company
+  if(!seeAll){ if(!facs.length) bigpicFac=""; else if(!facs.some(s=>s.id===bigpicFac)) bigpicFac=facs[0].id; }   // facility leaders can never leave their facility
+  const facPicker=(facs.length && (seeAll || facs.length>1))?`<div class="hfac" style="margin:0 2px 14px">
+    ${seeAll?`<button class="hfac-b${bigpicFac===""?" on":""}" data-bpfac="">Company</button>`:""}
+    ${facs.map(s=>`<button class="hfac-b${bigpicFac===s.id?" on":""}" data-bpfac="${s.id}">${esc(s.role||"Facility")}</button>`).join("")}</div>`:"";
+  const teams=(data.teams||[]).filter(t=>t&&canSeeTeam(t)&&(!bigpicFac||facilityOfTeam(t)===bigpicFac));
   const stats=teams.map(bigPicStats);
   const tot=k=>stats.reduce((a,s)=>a+(Array.isArray(s[k])?s[k].length:0),0);
   const reds=stats.filter(s=>s.status==="red").length, yellows=stats.filter(s=>s.status==="yellow").length, greens=stats.filter(s=>s.status==="green").length;
@@ -12521,10 +12533,10 @@ function renderBigPic(){
         <div class="bp-stuck-meta"><span class="bp-pill red">${esc(bpAgeLabel(x.td))}</span><div class="bp-stuck-sub">${x.td.owner?esc(x.td.owner)+" · ":""}${esc(x.name)}</div></div></div>`).join("")}</div>`
       :`<div class="empty" style="margin-bottom:6px"><span class="emoji">✅</span>Nothing stuck after IDS right now. Momentum's good.</div>`}`;
   // Per facility → department, worst-first
-  const facs=acFunctionSeats();
-  const facName=id=>{ const f=facs.find(x=>x.id===id); return (f&&f.role)||"Company-wide / shared"; };
+  const allFacs=acFunctionSeats();
+  const facName=id=>{ const f=allFacs.find(x=>x.id===id); return (f&&f.role)||"Company-wide / shared"; };
   const groups={}; stats.forEach(s=>{ const fid=facilityOfTeam(s.t)||"__none__"; (groups[fid]=groups[fid]||[]).push(s); });
-  const facOrder=facs.map(f=>f.id).concat(["__none__"]).filter(id=>groups[id]&&groups[id].length);
+  const facOrder=allFacs.map(f=>f.id).concat(["__none__"]).filter(id=>groups[id]&&groups[id].length);
   const rank={red:0,yellow:1,green:2};
   const line=(items,cls,render)=>items.length?`<div class="bp-flag ${cls}">${items.map(render).join("")}</div>`:"";
   const deptCard=s=>{ const t=s.t, open=_bigPicOpen.has(t.id);
@@ -12545,8 +12557,10 @@ function renderBigPic(){
   let facSec="";
   facOrder.forEach(fid=>{ const g=groups[fid].slice().sort((a,b)=> (rank[a.status]-rank[b.status]) || (b.attn-a.attn) || a.t.name.localeCompare(b.t.name));
     facSec+=`<div class="bp-fac">${esc(facName(fid))}</div>${g.map(deptCard).join("")}`; });
-  wrap.innerHTML=`<div class="hint" style="margin:0 2px 14px">The big picture across every department — what's active, what's due, and what's <b>stuck</b>. Departments with the most at risk float to the top. Tap one to see the specific items.</div>
-    ${summary}${stuckSec}<div class="bp-sec-h" style="margin-top:22px">By department</div>${facSec||'<div class="empty"><span class="emoji">📊</span>No teams to show yet.</div>'}`;
+  const scopeLbl=bigpicFac?`<b>${esc(facName(bigpicFac))}</b>`:"every department";
+  wrap.innerHTML=`<div class="hint" style="margin:0 2px 14px">The big picture across ${scopeLbl} — what's active, what's due, and what's <b>stuck</b>. Departments with the most at risk float to the top. Tap one to see the specific items.</div>
+    ${facPicker}${summary}${stuckSec}<div class="bp-sec-h" style="margin-top:22px">By department</div>${facSec||'<div class="empty"><span class="emoji">📊</span>No teams in this facility yet.</div>'}`;
+  wrap.querySelectorAll("[data-bpfac]").forEach(b=>b.onclick=()=>{ bigpicFac=b.dataset.bpfac; renderBigPic(); });
   // persist which departments are expanded across re-renders (onboarding/sync churn can't collapse them)
   wrap.querySelectorAll("details.bp-team[data-bp]").forEach(d=>d.addEventListener("toggle",()=>{ const id=d.getAttribute("data-bp"); if(d.open) _bigPicOpen.add(id); else _bigPicOpen.delete(id); }));
 }
