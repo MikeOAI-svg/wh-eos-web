@@ -5486,7 +5486,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=299;
+const BUILD=300;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6403,7 +6403,14 @@ function adoptMulti(){
   const _slice=liveMtgView?_teamSlice:(listsView?listsSig:(rockDraftView?rockDraftSig:_teamSliceQuiet));
   // Company side: L10/Huddle still compare the full company doc; the quiet team views compare only the company
   // fields they render (teamViewCompanySig, build 299) so V/TO-draft / SWOT / evals / shout-out writes can't flicker them.
-  const _co=liveMtgView?(d=>JSON.stringify(companyOf(d))):teamViewCompanySig;
+  // DRAFT ROCKS (build 300): teamViewCompanySig is a BLACKLIST, so any company field NOT on its skip list still
+  // flickered the draft board during planning week ("Draft rock sheet is still flickering very bad"). The draft board
+  // reads only ONE thing from the company doc — canEditTeam, whose company inputs are the chart (seats + grants) and
+  // the admins list. Use a tight WHITELIST of exactly those two: now NO other company-doc write (sign-in stamps, meta,
+  // backups, recruiting, any future field) can rebuild it. Its own drafts/archive/team-identity ride rockDraftSig.
+  const _co=liveMtgView?(d=>JSON.stringify(companyOf(d)))
+    :rockDraftView?(d=>JSON.stringify([(d&&d.accountability)||null,(d&&d.admins)||null]))
+    :teamViewCompanySig;
   const viewUnaffected = _multiBooted && singleTeamView && !sameAsScreen
      && _slice(nextData)===_slice(data) && _co(nextData)===_co(data);
   // COMPANY-ONLY BLINK GUARD (mirror of the above): these views render purely from the company doc (chart,
