@@ -5486,7 +5486,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=297;
+const BUILD=298;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6255,14 +6255,27 @@ function pulseSig(d){
   parts.push("C|"+JSON.stringify(companyOf(d)));   // pulseExtra + chart (facility names)
   return parts.join("\n");
 }
-// PEOPLE / QUARTERLY-CONVERSATION blink guard signature (build 254). The People tab renders from the company
-// doc (pa = ratings/QC/notes, chart = reports) — but the open worksheet ALSO shows the person's Rocks &
-// measurables pulled from team docs, so it isn't company-only. Without a guard, every unrelated team write (any
-// other team's live L10, every few seconds) rebuilt the worksheet and SNAPPED the open "Observable behaviors"
-// panel shut. This signs exactly what the People view shows: the whole company doc, plus — when a worksheet is
-// open — that one person's Rocks/measurables across teams. Unchanged ⇒ skip the rebuild; any real change ⇒ rebuild.
+// PEOPLE / QUARTERLY-CONVERSATION blink guard signature (build 254; narrowed build 298). The People tab renders
+// from the company doc (pa = ratings/QC/notes, chart = reports) plus — when a worksheet is open — that one
+// person's Rocks/measurables from team docs. Build 254 signed the WHOLE company doc, which killed cross-team
+// churn but NOT the real quarter-end problem: data.pa is ONE shared array, so while everyone fills in their
+// self-assessment and answers at once, every single save re-stamped it and rebuilt every open worksheet /
+// dashboard every couple seconds ("Quarterly Conversations are very flickery"). Fix mirrors listsSig: sign the
+// company doc MINUS pa, then add back ONLY the pa records the current view actually shows — the open person
+// (+ their history), or my own + my reports + everyone below me for the dashboard. Another person's edit no
+// longer touches the signature, so it can't rebuild my screen. The company report (paReport) shows everyone,
+// so it still signs the whole pa array. Unchanged ⇒ skip the rebuild; any real change the view shows ⇒ rebuild.
 function peopleSig(d){
-  const parts=["C|"+JSON.stringify(companyOf(d))];
+  const co=Object.assign({}, companyOf(d)); delete co.pa;   // pa handled surgically below
+  const parts=["C|"+JSON.stringify(co)];
+  if(paReport){ parts.push("ALLPA|"+JSON.stringify((d&&d.pa)||[])); return parts.join("\n"); }   // company-wide rollup shows everyone
+  // Which people's pa records does the current view render?
+  const who=new Set(); const add=n=>{ if(n) who.add((""+n).trim().toLowerCase()); };
+  if(paPerson){ add(paPerson); }   // worksheet: just this person (paRec + paHistory are all this person)
+  else { const me=myName(); add(me);   // dashboard: me + my direct reports + everyone below me
+    try{ (evalReportsOf(me)||[]).forEach(add); }catch(e){}
+    try{ (peopleBelowMe(me)||[]).forEach(add); }catch(e){} }
+  ((d&&d.pa)||[]).forEach(r=>{ if(r&&who.has((""+(r.person||"")).trim().toLowerCase())) parts.push("P|"+JSON.stringify(r)); });
   if(paPerson){ ((d&&d.teams)||[]).forEach(t=>{ if(!t||!t.id) return;
     (t.rocks||[]).forEach(r=>{ if(r&&sameName(r.owner,paPerson)) parts.push("R|"+t.id+"|"+JSON.stringify([r.id,r.title,r.status,r.milestones])); });
     (t.measurables||[]).forEach(m=>{ if(m&&sameName(m.owner,paPerson)) parts.push("M|"+t.id+"|"+JSON.stringify([m.id,m.name,m.goal,m.values])); });
