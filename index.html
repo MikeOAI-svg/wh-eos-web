@@ -771,6 +771,39 @@
   .hint{font-size:12px;color:var(--muted);line-height:1.5;margin:4px 2px 0}
   /* Meeting Pulse */
   @keyframes pulseBlink{0%,100%{opacity:1}50%{opacity:.45}}
+  /* Big Picture — leadership execution board (build 295) */
+  .bp-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:9px;margin:0 2px 20px}
+  .bp-stat{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 8px;text-align:center}
+  .bp-stat .bp-n{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+  .bp-stat .bp-l{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.25}
+  .bp-stat.red{border-color:#e4572e55;background:#e4572e12} .bp-stat.red .bp-n{color:#c23d18}
+  .bp-stat.yellow{border-color:#d9a30055;background:#d9a30012} .bp-stat.yellow .bp-n{color:#a9790a}
+  .bp-stat.green{border-color:#2e9e5b55;background:#2e9e5b12} .bp-stat.green .bp-n{color:#1f7a44}
+  .bp-sec-h{font-size:15px;font-weight:800;letter-spacing:.2px;margin:0 2px 4px;display:flex;align-items:center;gap:8px}
+  .bp-sec-h .bp-count{font-size:12px;font-weight:800;background:var(--accent);color:#fff;border-radius:999px;padding:1px 9px}
+  .bp-stuck-list{display:flex;flex-direction:column;gap:8px;margin-bottom:6px}
+  .bp-stuck{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--border);border-left:3px solid #c23d18;border-radius:10px;padding:10px 12px}
+  .bp-stuck-t{font-weight:600;font-size:14px}
+  .bp-stuck-src{font-size:12px;color:var(--muted);margin-top:3px}
+  .bp-stuck-meta{text-align:right;flex:0 0 auto;white-space:nowrap}
+  .bp-stuck-sub{font-size:11.5px;color:var(--muted);margin-top:5px}
+  .bp-pill{display:inline-block;font-size:11px;font-weight:800;border-radius:999px;padding:2px 9px}
+  .bp-pill.red{background:#e4572e18;color:#c23d18}
+  .bp-fac{font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:var(--accent);margin:18px 2px 8px;padding-bottom:4px;border-bottom:1px solid var(--border)}
+  details.bp-team{background:var(--card);border:1px solid var(--border);border-radius:12px;margin-bottom:8px;overflow:hidden}
+  details.bp-team>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:11px 13px}
+  details.bp-team>summary::-webkit-details-marker{display:none}
+  .bp-dot{width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:#2e9e5b}
+  .bp-team.st-red .bp-dot{background:#c23d18} .bp-team.st-yellow .bp-dot{background:#d9a300}
+  .bp-team.st-red{border-left:3px solid #c23d18} .bp-team.st-yellow{border-left:3px solid #d9a300} .bp-team.st-green{border-left:3px solid #2e9e5b}
+  .bp-name{font-weight:800;font-size:14.5px}
+  .bp-chips{display:flex;flex-wrap:wrap;gap:4px 12px;margin-left:auto;font-size:12px;color:var(--muted)}
+  .bp-chips .bp-c b{color:var(--text)} .bp-chips .bp-c b.r{color:#c23d18} .bp-chips .bp-c b.y{color:#a9790a}
+  .bp-body{padding:4px 13px 12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:5px}
+  .bp-item{font-size:13px;line-height:1.45;padding:5px 0;border-bottom:1px dashed var(--border)}
+  .bp-item:last-child{border-bottom:none}
+  .bp-item .bp-sub{color:var(--muted);font-size:11.5px} .bp-item .bp-sub2{color:var(--muted);font-size:11.5px;margin-top:2px}
+  .bp-clear{font-size:13px;color:var(--muted);padding:4px 0}
   .pulse-h{font-size:15px;font-weight:800;letter-spacing:.2px}
   .pulse-day{font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:var(--accent);margin:0 2px 8px;padding-bottom:4px;border-bottom:1px solid var(--border)}
   .pulse-lbl{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:0 0 4px}
@@ -2157,6 +2190,11 @@
       <div id="pulseWrap"></div>
     </section>
 
+    <!-- ============ BIG PICTURE (leadership execution board) ============ -->
+    <section class="view" id="view-bigpic">
+      <div id="bigpicWrap"></div>
+    </section>
+
     <!-- ============ SETUP ============ -->
     <section class="view" id="view-setup">
       <div id="setupWrap"></div>
@@ -2224,6 +2262,7 @@
     <button data-view="l10"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13.6" r="7.9"/><path d="M12 9.4v4.2l2.6 2"/><path d="M9.2 2.2h5.6M12 2.2v3.5"/><path d="M18.8 6.4l1.6-1.6"/></svg></span>L10</button>
     <button data-view="lists"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 7.4l1.9 1.9 3.3-3.6"/><path d="M3.2 16.4l1.9 1.9 3.3-3.6"/><path d="M12 7.2h8.8M12 16.2h8.8"/></svg></span>Lists</button>
     <button data-view="pulse"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12h4l2-6 4 13 2.5-7h6.5"/></svg></span>Meeting Pulse</button>
+    <button data-view="bigpic" id="navBigPic" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M9.3 20V4M14.6 20v-7M19.9 20V8"/></svg></span>Big Picture</button>
     <button data-view="huddle" id="navHuddle" style="display:none"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 15.5a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/><path d="M15.5 13.5a3.3 3.3 0 1 0 0-6.6"/><path d="M1.8 21c0-2.9 2.6-5 5.7-5s5.7 2.1 5.7 5"/><path d="M16 16.4c2.7.2 4.7 2.1 4.7 4.6"/></svg></span>Huddle</button>
 
     <div class="nav-group">People</div>
@@ -5447,7 +5486,7 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=293;
+const BUILD=295;
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -6364,9 +6403,13 @@ function adoptMulti(){
      && teamQuietSig(nextData)===teamQuietSig(data);
   const coRocksUnaffected = _multiBooted && currentView==="rocks" && rocksMode==="company" && !sameAsScreen
      && teamQuietSig(nextData)===teamQuietSig(data);
+  // BIG PICTURE guard (build 295): the execution board reads Rocks/To-Dos/Issues across all teams + the company doc,
+  // but nothing it shows comes from a live meeting — so skip the rebuild when only meeting churn arrived.
+  const bigpicUnaffected = _multiBooted && currentView==="bigpic" && !sameAsScreen
+     && teamQuietSig(nextData)===teamQuietSig(data);
   data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt;   // local data now reflects the received team + company versions
   const recovered = reMergeMeetingTodos(pend); if(recovered) saveL10(true);   // a To-Do you just added survived the per-team refresh
-  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected||visionUnaffected||healthUnaffected||coRocksUnaffected) && !recovered)){
+  if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected||visionUnaffected||healthUnaffected||coRocksUnaffected||bigpicUnaffected) && !recovered)){
     // Preserve the caret: if the cursor is in a note/IDS box, put it back after the rebuild so a teammate's
     // edit elsewhere never yanks you out of what you're typing.
     // IN-PLACE CHART SYNC (build 262): a teammate's chart/photo edit (or our own save echoing back) reaches here
@@ -9211,6 +9254,7 @@ const canEditOwn=name=>{ const me=myName(); return !!me && sameName(name,me); };
 function refreshAdminNav(){
   const b=$("#navAdmin"); if(b) b.style.display=canManagePeople()?"":"none";
   const h=$("#navHealth"); if(h) h.style.display=canSeeHealth()?"":"none";
+  const bp=$("#navBigPic"); if(bp) bp.style.display=canSeeHealth()?"":"none";
   const e=$("#navEvals"); if(e) e.style.display=(canDoEvals()||canSeeBranchEvals())?"":"none";
   const rc=$("#navRecruiting"); if(rc) rc.style.display=canSeeRecruiting()?"":"none";
   const sa=$("#navSales"); if(sa) sa.style.display=canSeeSales()?"":"none";
@@ -12423,6 +12467,88 @@ function pulseCard(m){
     ${m.note?`<div style="color:var(--muted);font-size:12px">${esc(m.note)}</div>`:""}
     ${actions?`<div style="display:flex;gap:6px;justify-content:flex-end">${actions}</div>`:""}
   </div>`;
+}
+/* ===== BIG PICTURE (build 295) — leadership execution board. For the Visionary, Integrator & facility leaders
+   (canSeeHealth = Christina/Texas, Jason/Virginia, Michael/Shared Services, + Drew/Visionaries). The big picture
+   of what every department has going on and what's due or STUCK — built to catch the "issue gets IDS'd, a to-do
+   is created, then it's left alone and progress stops" leak. Reads Rocks/To-Dos/Issues across all visible teams;
+   company-doc + team-data only, so the blink guard rebuilds it only on a real data change (execUnaffected). ===== */
+const BP_STALE_DAYS=14, BP_AGING_ISSUE_DAYS=30, BP_STUCK_TODO_DAYS=14;
+function bpDaysAgo(iso){ const d=daysUntilIso(iso); return d==null?null:-d; }   // days since an ISO date (>=0 = in the past)
+function bigPicStats(t){
+  const today=todayIso();
+  const rocks=(t.rocks||[]).filter(Boolean);
+  const active=rocks.filter(r=>r.status!=="done");
+  const off=active.filter(r=>r.status==="off");
+  const done=rocks.filter(r=>r.status==="done");
+  const stale=active.filter(r=>{ if(r.status==="off") return false; const lu=lastUpdIso(r); const ago=lu?bpDaysAgo(lu):null; return ago==null || ago>=BP_STALE_DAYS; });   // no progress logged in 2+ weeks (or never)
+  const todosOpen=(t.todos||[]).filter(x=>x&&!x.done);
+  const overdue=todosOpen.filter(x=>x.due && x.due<today);
+  const stuck=todosOpen.filter(x=>x.fromIssue && ((x.due && x.due<today) || (!x.due && x.created && bpDaysAgo(x.created)>=BP_STUCK_TODO_DAYS)));   // from an IDS'd issue + overdue/aging = the leak
+  const issuesOpen=(t.issues||[]).filter(x=>x&&!x.solved);
+  const aging=issuesOpen.filter(x=>x.created && bpDaysAgo(x.created)>=BP_AGING_ISSUE_DAYS);
+  const red = !!(off.length||stuck.length||overdue.length);
+  const status = red?"red":((stale.length||aging.length)?"yellow":"green");
+  const attn = off.length+stuck.length+overdue.length+stale.length+aging.length;
+  return {t,rocks,active,off,done,stale,todosOpen,overdue,stuck,issuesOpen,aging,status,attn};
+}
+function bpStuckRank(td){ const today=todayIso(); if(td.due) return daysUntilIso(td.due)||0; return td.created?-(bpDaysAgo(td.created)||0):0; }   // more overdue / older sorts first
+function bpAgeLabel(td){ const today=todayIso();
+  if(td.due){ const d=daysUntilIso(td.due); return d<0?`${-d}d overdue`:(d===0?"due today":`due in ${d}d`); }
+  if(td.created){ const a=bpDaysAgo(td.created); return `${a}d old · no due date`; }
+  return "no due date"; }
+let _bigPicOpen=new Set();
+function renderBigPic(){
+  const wrap=$("#bigpicWrap"); if(!wrap) return;
+  if(!canSeeHealth()){ wrap.innerHTML=`<div class="empty"><span class="emoji">🔒</span>This board is for the Visionary, the Integrator and the facility leaders.</div>`; return; }
+  const teams=(data.teams||[]).filter(t=>t&&canSeeTeam(t));
+  const stats=teams.map(bigPicStats);
+  const tot=k=>stats.reduce((a,s)=>a+(Array.isArray(s[k])?s[k].length:0),0);
+  const reds=stats.filter(s=>s.status==="red").length, yellows=stats.filter(s=>s.status==="yellow").length, greens=stats.filter(s=>s.status==="green").length;
+  // Company summary
+  const chip=(n,lbl,cls)=>`<div class="bp-stat ${n?cls:""}"><div class="bp-n">${n}</div><div class="bp-l">${lbl}</div></div>`;
+  const summary=`<div class="bp-summary">
+    ${chip(reds,"departments 🔴","red")}${chip(yellows,"watch 🟡","yellow")}${chip(greens,"on track 🟢","green")}
+    ${chip(tot("off"),"off-track Rocks","red")}${chip(tot("stale"),"stale Rocks","yellow")}
+    ${chip(tot("stuck"),"stuck from issues","red")}${chip(tot("overdue"),"overdue to-dos","red")}${chip(tot("aging"),"aging issues","yellow")}</div>`;
+  // HERO — the IDS→to-do→stalled tracker, company-wide, worst first
+  const allStuck=[]; stats.forEach(s=>s.stuck.forEach(td=>allStuck.push({td, name:s.t.name}))); allStuck.sort((a,b)=>bpStuckRank(a.td)-bpStuckRank(b.td));
+  const stuckSec=`<div class="bp-sec-h">🧱 Stuck after IDS <span class="bp-count">${allStuck.length}</span></div>
+    <div class="hint" style="margin:0 2px 10px">To-dos that were created from an issue and then stalled — overdue, or sitting 2+ weeks untouched. This is where big projects quietly die.</div>
+    ${allStuck.length?`<div class="bp-stuck-list">${allStuck.map(x=>`<div class="bp-stuck">
+        <div class="bp-stuck-main"><div class="bp-stuck-t">${esc(x.td.text||"(untitled to-do)")}</div>
+          <div class="bp-stuck-src">↳ from issue: ${esc(x.td.fromIssueText||"—")}</div></div>
+        <div class="bp-stuck-meta"><span class="bp-pill red">${esc(bpAgeLabel(x.td))}</span><div class="bp-stuck-sub">${x.td.owner?esc(x.td.owner)+" · ":""}${esc(x.name)}</div></div></div>`).join("")}</div>`
+      :`<div class="empty" style="margin-bottom:6px"><span class="emoji">✅</span>Nothing stuck after IDS right now. Momentum's good.</div>`}`;
+  // Per facility → department, worst-first
+  const facs=acFunctionSeats();
+  const facName=id=>{ const f=facs.find(x=>x.id===id); return (f&&f.role)||"Company-wide / shared"; };
+  const groups={}; stats.forEach(s=>{ const fid=facilityOfTeam(s.t)||"__none__"; (groups[fid]=groups[fid]||[]).push(s); });
+  const facOrder=facs.map(f=>f.id).concat(["__none__"]).filter(id=>groups[id]&&groups[id].length);
+  const rank={red:0,yellow:1,green:2};
+  const line=(items,cls,render)=>items.length?`<div class="bp-flag ${cls}">${items.map(render).join("")}</div>`:"";
+  const deptCard=s=>{ const t=s.t, open=_bigPicOpen.has(t.id);
+    const chips=`<span class="bp-c">Rocks: <b>${s.active.length}</b> active${s.off.length?` · <b class="r">${s.off.length} off</b>`:""}${s.stale.length?` · <b class="y">${s.stale.length} stale</b>`:""}${s.done.length?` · ${s.done.length} done`:""}</span>
+      <span class="bp-c">To-Dos: <b>${s.todosOpen.length}</b> open${s.overdue.length?` · <b class="r">${s.overdue.length} overdue</b>`:""}</span>
+      <span class="bp-c">Issues: <b>${s.issuesOpen.length}</b> open${s.aging.length?` · <b class="y">${s.aging.length} aging</b>`:""}</span>`;
+    const stuckBadge=s.stuck.length?`<span class="bp-pill red">⚠ ${s.stuck.length} stuck</span>`:"";
+    const body=`
+      ${line(s.off,"r",r=>`<div class="bp-item">🔴 Off-track Rock — <b>${esc(r.title||"Rock")}</b>${r.owner?" · "+esc(r.owner):""} <span class="bp-sub">${rockPct(r)}%</span></div>`)}
+      ${line(s.stale,"y",r=>{ const lu=lastUpdIso(r); return `<div class="bp-item">🟡 Stale Rock — <b>${esc(r.title||"Rock")}</b>${r.owner?" · "+esc(r.owner):""} <span class="bp-sub">${lu?bpDaysAgo(lu)+"d since update":"no progress logged"}</span></div>`; })}
+      ${line(s.stuck,"r",td=>`<div class="bp-item">🧱 Stuck to-do — ${esc(td.text||"")} <span class="bp-sub">${esc(bpAgeLabel(td))}${td.owner?" · "+esc(td.owner):""}</span><div class="bp-sub2">↳ from issue: ${esc(td.fromIssueText||"—")}</div></div>`)}
+      ${line(s.overdue.filter(x=>!x.fromIssue),"r",td=>`<div class="bp-item">⏰ Overdue to-do — ${esc(td.text||"")} <span class="bp-sub">${esc(bpAgeLabel(td))}${td.owner?" · "+esc(td.owner):""}</span></div>`)}
+      ${line(s.aging,"y",i=>`<div class="bp-item">🗂️ Aging issue — ${esc(i.text||"")} <span class="bp-sub">${bpDaysAgo(i.created)}d open${i.owner?" · "+esc(i.owner):""}</span></div>`)}
+      ${s.attn?"":'<div class="bp-clear">✅ Nothing flagged — on track.</div>'}`;
+    return `<details class="bp-team st-${s.status}" data-bp="${esc(t.id)}" ${open?"open":""}>
+      <summary><span class="bp-dot"></span><span class="bp-name">${esc(t.name)}</span>${stuckBadge}<span class="bp-chips">${chips}</span></summary>
+      <div class="bp-body">${body}</div></details>`; };
+  let facSec="";
+  facOrder.forEach(fid=>{ const g=groups[fid].slice().sort((a,b)=> (rank[a.status]-rank[b.status]) || (b.attn-a.attn) || a.t.name.localeCompare(b.t.name));
+    facSec+=`<div class="bp-fac">${esc(facName(fid))}</div>${g.map(deptCard).join("")}`; });
+  wrap.innerHTML=`<div class="hint" style="margin:0 2px 14px">The big picture across every department — what's active, what's due, and what's <b>stuck</b>. Departments with the most at risk float to the top. Tap one to see the specific items.</div>
+    ${summary}${stuckSec}<div class="bp-sec-h" style="margin-top:22px">By department</div>${facSec||'<div class="empty"><span class="emoji">📊</span>No teams to show yet.</div>'}`;
+  // persist which departments are expanded across re-renders (onboarding/sync churn can't collapse them)
+  wrap.querySelectorAll("details.bp-team[data-bp]").forEach(d=>d.addEventListener("toggle",()=>{ const id=d.getAttribute("data-bp"); if(d.open) _bigPicOpen.add(id); else _bigPicOpen.delete(id); }));
 }
 function renderPulse(){
   const wrap=$("#pulseWrap"); if(!wrap) return;
@@ -15933,8 +16059,22 @@ function postCelebration(note, opts){ opts=opts||{};
 // Fire a one-time auto-celebration keyed by ref (e.g. "rock:<id>") — no dupes even across reloads/teammates.
 function autoCelebrate(ref, note, value){ if(!ref) return; if((data.kudos||[]).some(k=>k&&k.ref===ref)) return; postCelebration(note,{auto:true,ref:ref,value:value||""}); }
 // Called wherever a Rock's status is set — posts a one-time 🎉 the first time a (non-draft) Rock reaches Done.
+// GENERIC on purpose (build 294): celebrate the PERSON, never show the Rock's title. Some Rocks are sensitive
+// (a PIP goal, a confidential hire, a facility issue) and shouldn't be broadcast to a company-wide feed — so the
+// auto-post names who, not what. Anyone who wants to showcase a specific Rock can still "Post a Win" by hand.
+const ROCK_CHEERS=[
+  "knocked out a quarterly Rock! 🎉",
+  "completed a quarterly Rock — nice work! 🙌",
+  "crushed a quarterly Rock! 💪",
+  "wrapped up a quarterly Rock! 🏔️",
+  "closed out a quarterly Rock — way to go! 🎉"
+];
 function celebrateRockDone(rec, draft){ if(draft||!rec||rec.status!=="done"||!rec.id) return;
-  autoCelebrate("rock:"+rec.id, `🎉 Rock completed — “${rec.title||"Rock"}”${rec.owner?" · "+rec.owner:""}`); }
+  const ref="rock:"+rec.id; if((data.kudos||[]).some(k=>k&&k.ref===ref)) return;   // one-time per Rock (mirrors autoCelebrate's guard)
+  const who=rec.owner||"A teammate";
+  const idx=String(rec.id).split("").reduce((a,c)=>a+c.charCodeAt(0),0)%ROCK_CHEERS.length;   // stable per-Rock pick so it reads fresh, not repetitive
+  postCelebration(ROCK_CHEERS[idx], {auto:true, ref:ref, from:who});   // card reads "<owner> posted a win · <cheer>" — no title anywhere
+}
 function toggleKudosReaction(id, emoji){ const me=myName(); if(!me){ setSync("Tell us who you are first — open Setup.",true); return; }
   const flip=k=>{ if(!k) return; k.react=k.react||{}; const a=k.react[emoji]=k.react[emoji]||[]; const i=a.findIndex(n=>sameName(n,me)); if(i>=0) a.splice(i,1); else a.push(me); };
   flip((data.kudos||[]).find(x=>x&&x.id===id));                                         // optimistic
@@ -16394,6 +16534,7 @@ function switchView(v){
   if(v==="huddle" && !huddlesForUser().length && !canManageHuddles()) v="l10";   // no huddle access → fall back
   if(v==="admin" && !canManagePeople()) v="setup";   // the onboarding permission opens a TRIMMED Admin tab; full admins see everything
   if(v==="health" && !canSeeHealth()) v="vision"; // same for the leadership dashboard
+  if(v==="bigpic" && !canSeeHealth()) v="vision"; // Big Picture is leadership-only too
   if(v==="evals" && !canDoEvals() && !canSeeBranchEvals()) v="board";     // supervisors, facility leaders + HR/admins reach evaluations
   if(v==="recruiting" && !canSeeRecruiting()) v="scorecard";              // HR + hiring managers reach recruiting
   if(v==="sales"){
@@ -16419,6 +16560,7 @@ function switchView(v){
                           :(v==="people")?"Core Values & GWC · "+qLabel(paQuarter||curQuarter())
                           :(v==="board")?(myName()?myName()+" · across all your teams":"across all your teams")  /* textContent — do NOT esc() */
                           :(v==="pulse")?"Company-wide · every L10, on time"
+                          :(v==="bigpic")?"Leadership only · what's due & stuck by department"
                           :(v==="guide")?"How we use this to run the company"
                           :(v==="wins")?"Company-wide · recognition & celebrations"
                           :(v==="huddle")?((HUDDLE()||{}).name||"Huddle group")
@@ -16445,6 +16587,7 @@ function switchView(v){
   if(v==="guide") renderGuide();
   if(v==="wins") renderWins();
   if(v==="pulse") renderPulse();
+  if(v==="bigpic") renderBigPic();
   if(v==="l10"||v==="huddle") startPresence(); else stopPresence();   // "who's here" bar — live on the L10 and Huddle views
   refreshNotes();
 }
