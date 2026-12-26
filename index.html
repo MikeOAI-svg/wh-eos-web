@@ -5486,7 +5486,16 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=300;
+const BUILD=302;
+try{ window.EOS_BUILD=BUILD; }catch(e){}   // build 301: type EOS_BUILD in the console to confirm which build is actually live (there is no build # in the UI)
+// Build 302: the company doc (workspaces/main) grew to the point every save failed — the People Analyzer
+// array (`pa`) alone was ~half the doc and climbs all quarter as reviews are filled in, pushing the single
+// company doc up against Firestore's hard 1 MiB/doc cap. Past that, EVERY write (PA, My Board, anything that
+// touches the company doc) was rejected, and persistMulti still flashed "Saved" while only console.error'ing
+// the rejection — so on a phone it looked like it saved 20 times and kept nothing. Fix: give `pa` its OWN doc
+// (workspaces/main_pa) with its own version-guarded merge + subscription (mirrors the per-team docs), auto-seed
+// it from the company doc on first load, and STRIP pa from the company doc so it shrinks ~470 KB. Plus make
+// persistMulti report a REAL "Save failed" banner instead of a false "Saved" when a write actually rejects.
 let updateReady=false, lastActivity=Date.now();
 /* A remote snapshot must never rebuild the screen in the split-second AROUND a click/keystroke. isBusy()
    alone isn't enough: the instant you mousedown on a button the focused input blurs, isBusy() flips false,
@@ -5803,8 +5812,9 @@ function mergeCompany(applyCompany){
     const comp=(snap.exists&&snap.data()&&snap.data().state) ? snap.data().state : JSON.parse(JSON.stringify(companyOf(data)));
     applyCompany(comp);
     comp.teamOrder=(data.teams||[]).map(t=>t.id); comp.meta=comp.meta||{}; comp.meta.multiDoc=true; comp.meta.build=Math.max(BUILD, comp.meta.build||0);
+    if(MULTI && _paState!=null) delete comp.pa;   // build 302: once the PA doc is live, strip pa so this write stays small (also sheds the stale pa still sitting in a pre-migration company doc); keep it until then so pa is never lost
     const ts=Date.now(); tx.set(ref,{ state:comp, updatedAt:ts, updatedBy:email }); return { state:comp, at:ts };
-  })).then(res=>{ _companyState=res.state; _companyAt=res.at; _baseCompany=res.at; _shadowCompany=JSON.stringify(companyOf(data)); setSync("Saved"); })
+  })).then(res=>{ _companyState=res.state; _companyAt=res.at; _baseCompany=res.at; _shadowCompany=JSON.stringify(companyDocOf(data)); setSync("Saved"); })
     .catch(e=>{ console.error("company merge tx failed — falling back",e); save(true); });
 }
 function saveL10(immediate, ending){   // persist the current meeting (team L10 OR huddle) + to-dos/issues by merging into the latest server state
@@ -6148,7 +6158,7 @@ function startSync(){
     const at=snap.data().updatedAt||0;
     if((((incoming||{}).meta||{}).build||0) > BUILD) markUpdate();   // a newer version is live → nudge this browser
     if(incoming && incoming.meta && incoming.meta.multiDoc){        // PER-TEAM MODE: main doc holds company fields, teams live in their own docs
-      MULTI=true; _companyState=incoming; _companyAt=at; _gotCompany=true; ensureTeamsSub();
+      MULTI=true; _companyState=incoming; _companyAt=at; _gotCompany=true; ensureTeamsSub(); ensurePaSub();
       if(!_multiBooted) maybeMultiBoot(); else adoptMulti();
       return;
     }
@@ -6221,6 +6231,17 @@ let _baseAt={};                         // teamId -> the server version our LOCA
 let _companyAt=0;                        // updatedAt of the LATEST company doc we've received
 let _baseCompany=0;                      // the company version our LOCAL company fields are based on; a write refuses if the server moved past it (same guard the team docs use — closes the last shared-write lane, e.g. concurrent evaluations)
 function companyOf(d){ const c=Object.assign({}, d); delete c.teams; delete c.huddles; return c; }   // teams AND huddles live in their own docs, never in the company doc
+// Build 302: the People Analyzer records (`pa`) ALSO get their own doc in multi-doc mode — companyDocOf is what
+// actually gets written to workspaces/main, and it drops `pa` so the company doc can't blow past the 1 MiB cap.
+// (`pa` is still assembled back into `data` for every reader; it just lives in workspaces/main_pa on the wire.)
+const PA_PATH = WS_PATH+"_pa";              // workspaces/main_pa — the People Analyzer doc (its own 1 MiB budget)
+let _paState=null;                          // the pa array from the PA doc (null until first snapshot)
+let _paAt=0, _basePa=0, _shadowPa="";       // latest/based version + last-persisted JSON (mirror of the company/team guards)
+let _paUnsub=null, _gotPa=false, _paDocExists=null, _paSeeded=false, _paShrunk=false;
+// What we WRITE as the company doc. We only drop pa ONCE the PA doc is the live source of truth (_paState set);
+// before that (pre-seed window) we keep pa in the company doc so a reader never sees the roster blank and a
+// generic save can never seed an empty pa doc. assembleMulti's fallback mirrors this exact gate.
+function companyDocOf(d){ const c=companyOf(d); if(MULTI && _paState!=null) delete c.pa; return c; }
 // BOARD BLINK GUARD signature (build 253). My Board aggregates across EVERY team (Rocks/measurables/to-dos I
 // own) plus the company doc (my direct reports off the chart, their ratings & QC schedules). So it can't use
 // the simple single-team guard — but almost every incoming write (another team's live L10, someone else's
@@ -6329,6 +6350,31 @@ function rockDraftSig(d){
     t.seatId||"", t.seatIds||[], t.leader||"", t.facility||"", t.editors||[], t.members||[], t.names||[], t.restricted||null]);
 }
 function teamQuietSig(d){ return JSON.stringify(((d&&d.teams)||[]).map(t=>{ if(!t) return t; const c=Object.assign({},t); delete c.liveMeeting; return c; }))+"|C|"+JSON.stringify(companyOf(d)); }
+// DRAFT-ROCK FLICKER DIAGNOSTIC (build 301). Dormant in production: does nothing unless the user runs
+// localStorage.setItem("eosDbgFlicker","1") in the console. When on, it logs — on every incoming snapshot while
+// the next-quarter Draft Rocks board is open — exactly which company fields and which team fields differed since
+// the last adopt, plus whether that difference reached rockDraftSig or the [accountability,admins] whitelist.
+// That tells us precisely what is churning every couple seconds, which no amount of reading the code has revealed.
+function _flickerDiag(next, prev){
+  try{
+    if(!(window.localStorage && localStorage.getItem("eosDbgFlicker"))) return;
+    if(!(currentView==="rocks" && rocksMode==="team" && rkQuarter==="next")) return;
+    const diffs=[];
+    const coKeys=new Set([...Object.keys(companyOf(prev||{})), ...Object.keys(companyOf(next||{}))]);
+    coKeys.forEach(k=>{ if(JSON.stringify((prev||{})[k])!==JSON.stringify((next||{})[k])) diffs.push("company."+k); });
+    const pid={}, nid={};
+    ((prev&&prev.teams)||[]).concat((prev&&prev.huddles)||[]).forEach(t=>t&&t.id&&(pid[t.id]=t));
+    ((next&&next.teams)||[]).concat((next&&next.huddles)||[]).forEach(t=>t&&t.id&&(nid[t.id]=t));
+    Object.keys(nid).forEach(id=>{ const a=JSON.stringify(pid[id]||{}), b=JSON.stringify(nid[id]||{});
+      if(a!==b){ const pT=pid[id]||{}, nT=nid[id]||{}, fk=new Set([...Object.keys(pT),...Object.keys(nT)]), fch=[];
+        fk.forEach(f=>{ if(JSON.stringify(pT[f])!==JSON.stringify(nT[f])) fch.push(f); });
+        diffs.push("team["+id+"]:{"+fch.join(",")+"}"); } });
+    console.log("[DRAFT-FLICKER] curTeam="+curMtgId(),
+      "| rockDraftSig differs:", rockDraftSig(next)!==rockDraftSig(prev),
+      "| whitelist(acct,admins) differs:", JSON.stringify([(next&&next.accountability)||null,(next&&next.admins)||null])!==JSON.stringify([(prev&&prev.accountability)||null,(prev&&prev.admins)||null]),
+      "| changed:", diffs.length?diffs:"(nothing — byte-identical)");
+  }catch(e){}
+}
 // Every synced doc in the teams collection — operational teams PLUS cross-team huddle groups. The sync
 // layer (shadows, push, orphan-delete) treats them identically; only assembleMulti() and the domain code
 // tell them apart, so a huddle saves and is never orphan-deleted, yet never pollutes a team enumeration.
@@ -6338,12 +6384,16 @@ function assembleMulti(){
   const ids=Object.keys(_teamDocs);
   const ordered=order.filter(id=>_teamDocs[id]).concat(ids.filter(id=>order.indexOf(id)<0));
   const all=ordered.map(id=>_teamDocs[id]).filter(Boolean);
-  return Object.assign({}, _companyState||{}, {
+  const merged=Object.assign({}, _companyState||{}, {
     teams:   all.filter(t=>t.kind!=="huddle"),   // operational teams — every existing data.teams reader sees ONLY these
     huddles: all.filter(t=>t.kind==="huddle")    // cross-team huddle groups — only the Huddle tab reads these
   });
+  // Build 302: pa now rides its OWN doc. Prefer the PA doc; before it's seeded (or if it hasn't arrived yet)
+  // fall back to whatever pa the company doc still carries, so there's never a window with the roster blank.
+  if(MULTI) merged.pa = (_paState!=null) ? _paState : ((_companyState&&_companyState.pa)||[]);
+  return merged;
 }
-function refreshShadows(){ _shadowCompany=JSON.stringify(companyOf(data)); _shadowTeams={}; allSyncTeams().forEach(t=>{ _shadowTeams[t.id]=JSON.stringify(t); }); }
+function refreshShadows(){ _shadowCompany=JSON.stringify(companyDocOf(data)); _shadowPa=JSON.stringify(data.pa||[]); _shadowTeams={}; allSyncTeams().forEach(t=>{ _shadowTeams[t.id]=JSON.stringify(t); }); }
 function adoptMulti(){
   // CHEAP GUARD FIRST. During active typing / a click in progress / our own write still confirming we won't
   // rebuild anyway — so don't assemble + stringify the WHOLE workspace on every incoming snapshot just to find
@@ -6370,7 +6420,7 @@ function adoptMulti(){
     scheduleAdoptMulti(); return;   // ONE coalesced retry — never a stack of full-workspace assemblies while someone types
   }
   const merged=assembleMulti(), json=JSON.stringify(merged);
-  if(json===lastAdopted){ _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; return; }   // content unchanged since our last adopt — just advance the version markers (the server only re-stamped what we already hold)
+  if(json===lastAdopted){ _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; _basePa=_paAt; return; }   // content unchanged since our last adopt — just advance the version markers (the server only re-stamped what we already hold)
   lastAdopted=json;
   const sc=$("main")?$("main").scrollTop:0;
   const pend=pendingMeetingTodos();
@@ -6447,7 +6497,8 @@ function adoptMulti(){
   // but nothing it shows comes from a live meeting — so skip the rebuild when only meeting churn arrived.
   const bigpicUnaffected = _multiBooted && currentView==="bigpic" && !sameAsScreen
      && teamQuietSig(nextData)===teamQuietSig(data);
-  data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt;   // local data now reflects the received team + company versions
+  _flickerDiag(nextData, data);   // build 301: OFF unless localStorage.eosDbgFlicker — logs what churns on the draft board
+  data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; _basePa=_paAt;   // local data now reflects the received team + company + pa versions
   const recovered = reMergeMeetingTodos(pend); if(recovered) saveL10(true);   // a To-Do you just added survived the per-team refresh
   if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected||visionUnaffected||healthUnaffected||coRocksUnaffected||bigpicUnaffected) && !recovered)){
     // Preserve the caret: if the cursor is in a note/IDS box, put it back after the rebuild so a teammate's
@@ -6483,7 +6534,12 @@ function noteServerTeam(teamId, team, at){
   _shadowTeams[teamId]=loc?JSON.stringify(loc):JSON.stringify(team);
   scheduleAdoptMulti();
 }
-function maybeMultiBoot(){ if(!_gotCompany||!_gotTeams) return; adoptMulti(); if(!_multiBooted){ _multiBooted=true; if(!booted) boot(); } }
+function maybeMultiBoot(){ if(!_gotCompany||!_gotTeams) return; adoptMulti(); if(!_multiBooted){ _multiBooted=true; if(!booted) boot();
+  // Build 302: if the PA doc's (only) snapshot already arrived BEFORE boot, its handler couldn't seed/shrink yet
+  // (it gates on _multiBooted). Drive it once here — a missing doc fires its snapshot just once, so we can't wait
+  // for another. Both are idempotent (guarded by _paSeeded / _paShrunk).
+  if(_paDocExists===false) ensurePaSeed(); else if(_paState!=null) shrinkCompanyOnce();
+} }
 function ensureTeamsSub(){
   if(_teamsUnsub) return;
   _teamsUnsub=firebase.firestore().collection(TEAMS_COL).onSnapshot(qs=>{
@@ -6513,55 +6569,123 @@ function healFromLegacy(){
   }
   if(!_multiBooted) maybeMultiBoot(); else adoptMulti();
 }
+// Build 302: subscribe to the People Analyzer doc (workspaces/main_pa). Mirrors the teams listener — it feeds
+// _paState, which assembleMulti layers over the company doc. Boot is NOT gated on it (so a slow/failed PA read
+// can never hang the app): until it arrives, assembleMulti falls back to the pa the company doc still carries.
+function ensurePaSub(){
+  if(_paUnsub || !MULTI) return;
+  _paUnsub=firebase.firestore().doc(PA_PATH).onSnapshot(snap=>{
+    if(snap.metadata.hasPendingWrites) return;             // echo of our own write — wait for the server copy
+    _paDocExists = snap.exists;
+    if(snap.exists){ _paState = snap.data().pa||[]; _paAt = snap.data().updatedAt||0; }
+    else { _paState = null; }                              // not migrated yet → assembleMulti uses company.pa
+    _gotPa=true;
+    if(!_multiBooted) maybeMultiBoot(); else adoptMulti();
+    if(snap.exists===false && _multiBooted) ensurePaSeed();   // first run after this build ships: create it from the company seed
+    else if(snap.exists && _multiBooted) shrinkCompanyOnce();  // PA doc is live → shed pa from the company doc (one forced write)
+  }, err=>{ console.error("pa sync error",err);
+    try{ if(_paUnsub) _paUnsub(); }catch(e){} _paUnsub=null; setTimeout(ensurePaSub, 4000); });   // re-subscribe like the teams listener
+}
+// ONE-TIME seed: the PA doc doesn't exist yet, so create it from whatever pa the company doc currently holds
+// (which is what data.pa already reflects). Idempotent across clients — concurrent seeds just write the same
+// records. The company doc then sheds pa via shrinkCompanyOnce once the seeded doc comes back as live.
+function ensurePaSeed(){
+  if(!MULTI || _paSeeded || _paDocExists!==false) return;
+  _paSeeded=true;
+  const db=firebase.firestore(), email=((firebase.auth().currentUser||{}).email)||"";
+  const arr=JSON.parse(JSON.stringify(data.pa||[]));
+  db.doc(PA_PATH).set({ pa:arr, updatedAt:Date.now(), updatedBy:email })
+    .then(()=>{ _shadowPa=JSON.stringify(arr); })   // the server snapshot (exists=true) then drives shrinkCompanyOnce
+    .catch(e=>{ _paSeeded=false; console.error("pa seed failed",e); });
+}
+// Once the PA doc is the live source of truth, force ONE company-doc rewrite so the ~470 KB of pa still sitting
+// in a pre-migration workspaces/main is dropped and the doc falls back under the 1 MiB cap. companyDocOf now
+// strips pa (because _paState is set), so this rewrite is SMALL and succeeds even though the old doc was at the cap.
+function shrinkCompanyOnce(){
+  if(!MULTI || _paShrunk || _paState==null) return;
+  if(!(_companyState && _companyState.pa && _companyState.pa.length)) { _paShrunk=true; return; }   // company doc already pa-free → nothing to shrink
+  _paShrunk=true; _shadowCompany=""; save(true);   // empty shadow forces persistMulti to rewrite the (now pa-stripped) company doc
+}
 // DIFF-BASED write: only the company doc and/or the team docs that actually changed get written.
 // Team A's edit touches teams/A only — never teams/B — which is the isolation wall.
 function persistMulti(){
   if(!MULTI) return;
   const db=firebase.firestore(), now=Date.now(), email=((firebase.auth().currentUser||{}).email)||"";
-  let wrote=0;
-  const compJson=JSON.stringify(companyOf(data));
+  let wrote=0; const proms=[];   // build 302: collect every write so we can report a REAL pass/fail (no more false "Saved")
+  const compJson=JSON.stringify(companyDocOf(data));   // build 302: the company doc is written WITHOUT pa (it rides its own doc)
   if(compJson!==_shadowCompany){
-    const comp=companyOf(data); comp.teamOrder=(data.teams||[]).map(t=>t.id);
+    const comp=companyDocOf(data); comp.teamOrder=(data.teams||[]).map(t=>t.id);
     comp.meta=comp.meta||{}; comp.meta.multiDoc=true; comp.meta.build=Math.max(BUILD, comp.meta.build||0);
     const ref=db.doc(WS_PATH), baseC=_baseCompany||0;
     _shadowCompany=compJson; wrote++;
-    if(!db.runTransaction){ ref.set({ state:comp, updatedAt:now, updatedBy:email }).catch(e=>console.error("company write",e)); _companyAt=now; _baseCompany=now; }
+    if(!db.runTransaction){ proms.push(ref.set({ state:comp, updatedAt:now, updatedBy:email }).then(()=>"ok").catch(e=>{console.error("company write",e); throw e;})); _companyAt=now; _baseCompany=now; }
     else {
       // VERSION-GUARDED, like the team docs: refuse to blind-overwrite the company doc if a teammate has
       // changed it (e.g. someone else's evaluation, name-claim, or chart edit) since our copy loaded — that
       // was the last lane where concurrent edits could silently wipe each other. On conflict, take THEIR
       // latest company state and ask us to re-check, instead of clobbering it.
-      db.runTransaction(tx=>tx.get(ref).then(snap=>{
+      proms.push(db.runTransaction(tx=>tx.get(ref).then(snap=>{
         const srvAt=(snap.exists&&snap.data()&&snap.data().updatedAt)||0;
         if(srvAt>baseC) return { stale:true, state:(snap.exists&&snap.data()&&snap.data().state)||null, at:srvAt };
         const ts=Date.now(); tx.set(ref,{ state:comp, updatedAt:ts, updatedBy:email }); return { stale:false, at:ts };
       })).then(res=>{
         if(res.stale){ if(res.state){ _companyState=res.state; _companyAt=res.at; _baseCompany=res.at; adoptMulti(); }   // the company onSnapshot also re-adopts their version
-          setSync("Kept the company's latest — re-check your last change",true); }
-        else { _companyAt=res.at; _baseCompany=res.at; }
-      }).catch(e=>console.error("company write",e));
+          setSync("Kept the company's latest — re-check your last change",true); return "stale"; }
+        _companyAt=res.at; _baseCompany=res.at; return "ok";
+      }).catch(e=>{console.error("company write",e); throw e;}));
+    }
+  }
+  // Build 302: the People Analyzer doc (workspaces/main_pa). Same version-guard shape as the company/team docs.
+  // This is the BULK path (a rename/delete/clear that rewrites the whole array); single-rating saves go through
+  // savePaRec's per-record merge so two conductors on different people never conflict.
+  const paJson=JSON.stringify(data.pa||[]);
+  if(paJson!==_shadowPa){
+    const ref=db.doc(PA_PATH), basePa=_basePa||0, arr=JSON.parse(paJson);
+    _shadowPa=paJson; wrote++;
+    if(!db.runTransaction){ proms.push(ref.set({ pa:arr, updatedAt:now, updatedBy:email }).then(()=>"ok").catch(e=>{console.error("pa write",e); throw e;})); _paAt=now; _basePa=now; }
+    else {
+      proms.push(db.runTransaction(tx=>tx.get(ref).then(snap=>{
+        const srvAt=(snap.exists&&snap.data()&&snap.data().updatedAt)||0;
+        if(srvAt>basePa) return { stale:true, pa:(snap.exists&&snap.data()&&snap.data().pa)||null, at:srvAt };
+        const ts=Date.now(); tx.set(ref,{ pa:arr, updatedAt:ts, updatedBy:email }); return { stale:false, at:ts };
+      })).then(res=>{
+        if(res.stale){ if(res.pa){ _paState=res.pa; _paAt=res.at; _basePa=res.at; adoptMulti(); }
+          setSync("Kept the latest reviews — re-check your last change",true); return "stale"; }
+        _paAt=res.at; _basePa=res.at; return "ok";
+      }).catch(e=>{console.error("pa write",e); throw e;}));
     }
   }
   allSyncTeams().forEach(t=>{ const tj=JSON.stringify(t);
     if(tj===_shadowTeams[t.id]) return;                       // unchanged since our last write/adopt → nothing to do
     const ref=db.doc(TEAMS_COL+"/"+t.id), baseAt=_baseAt[t.id]||0, obj=JSON.parse(tj);
     _shadowTeams[t.id]=tj; wrote++;
-    if(!db.runTransaction){ ref.set({team:obj,updatedAt:now,updatedBy:email}).catch(e=>console.error("team write",e)); _baseAt[t.id]=now; _teamAt[t.id]=now; return; }
+    if(!db.runTransaction){ proms.push(ref.set({team:obj,updatedAt:now,updatedBy:email}).then(()=>"ok").catch(e=>{console.error("team write",e); throw e;})); _baseAt[t.id]=now; _teamAt[t.id]=now; return; }
     // VERSION-GUARDED: refuse to overwrite a team doc that a teammate has changed since our copy was loaded —
     // that's what silently wiped scorecards on deploys. On conflict, keep THEIR latest and ask us to re-check.
-    db.runTransaction(tx=>tx.get(ref).then(snap=>{
+    proms.push(db.runTransaction(tx=>tx.get(ref).then(snap=>{
       const srvAt=(snap.exists&&snap.data()&&snap.data().updatedAt)||0;
       if(srvAt>baseAt) return { stale:true, team:(snap.exists&&snap.data()&&snap.data().team)||null, at:srvAt };
       const ts=Date.now(); tx.set(ref,{ team:obj, updatedAt:ts, updatedBy:email }); return { stale:false, at:ts };
     })).then(res=>{
       if(res.stale){ if(res.team){ noteServerTeam(t.id, res.team, res.at); }   // adopt theirs; do NOT advance _baseAt here or the next save re-writes our stale copy over it
-        setSync("Kept "+(t.name||"a team")+"'s latest — re-check your last change",true); }   // the teams onSnapshot re-adopts their version
-      else { _teamAt[t.id]=res.at; _baseAt[t.id]=res.at; }
-    }).catch(e=>console.error("team write",e));
+        setSync("Kept "+(t.name||"a team")+"'s latest — re-check your last change",true); return "stale"; }   // the teams onSnapshot re-adopts their version
+      _teamAt[t.id]=res.at; _baseAt[t.id]=res.at; return "ok";
+    }).catch(e=>{console.error("team write",e); throw e;}));
   });
   Object.keys(_shadowTeams).forEach(id=>{ if(!allSyncTeams().some(t=>t.id===id)){ db.doc(TEAMS_COL+"/"+id).delete().catch(()=>{}); delete _shadowTeams[id]; } });
   maybeBackup(data);                    // rolling restore point still snapshots the FULL assembled state
-  if(wrote) setSync("Saved");
+  // Build 302: report the TRUTH. "Saved" only once every write actually resolves; if any write REJECTS (e.g. a
+  // doc hit the 1 MiB cap, or the network dropped), show a red banner instead of the old false "Saved". A
+  // version-conflict ("stale") isn't a failure — it already set its own "Kept the latest…" banner, so leave it.
+  if(wrote){
+    setSync("Saving…");
+    Promise.allSettled(proms).then(rs=>{
+      const bad=rs.find(r=>r.status==="rejected");
+      if(bad){ const e=(bad.reason)||{}; const code=(e.code||e.message||"error");
+        setSync("⚠ NOT saved ("+code+") — your last change did not save. Tell your admin.", true); return; }
+      if(!rs.some(r=>r.status==="fulfilled" && r.value==="stale")) setSync("Saved");
+    });
+  }
   return wrote;
 }
 /* ONE-TIME migration: split the single doc into a company doc + a doc per team, flip on multiDoc.
@@ -9058,11 +9182,24 @@ function paRec(person, quarter, make){
     data.pa.push(r); }
   return r||null;
 }
-// Persist ONE People-Analyzer record by MERGING it (by person+quarter) into the latest company doc, so a
-// rating click isn't lost to the sync-adopt race. Was plain save() at every PA edit site.
+// Persist ONE People-Analyzer record by MERGING it (by person+quarter) into the latest PA doc, so a rating
+// click isn't lost to the sync-adopt race, and two conductors rating different people never clobber each other.
+// Build 302: pa moved to its own doc (workspaces/main_pa); pre-multi-doc installs still merge into the company doc.
 function savePaRec(rec){ if(!rec) return; const person=rec.person, quarter=rec.quarter, copy=JSON.parse(JSON.stringify(rec));
-  mergeCompany(comp=>{ comp.pa=comp.pa||[]; const i=comp.pa.findIndex(x=>x&&sameName(x.person,person)&&x.quarter===quarter);
-    if(i>=0) comp.pa[i]=copy; else comp.pa.push(copy); }); }
+  if(Array.isArray(data.pa)){ const li=data.pa.findIndex(x=>x&&sameName(x.person,person)&&x.quarter===quarter); if(li>=0) data.pa[li]=rec; else data.pa.push(rec); }
+  if(!MULTI){ mergeCompany(comp=>{ comp.pa=comp.pa||[]; const i=comp.pa.findIndex(x=>x&&sameName(x.person,person)&&x.quarter===quarter);
+    if(i>=0) comp.pa[i]=copy; else comp.pa.push(copy); }); return; }
+  let fs; try{ fs=firebase.firestore(); }catch(e){ fs=null; }
+  if(!fs || !fs.runTransaction){ save(true); return; }   // no transaction support → generic save writes the whole pa doc
+  const ref=fs.doc(PA_PATH), email=((firebase.auth().currentUser||{}).email)||"";
+  setSync("Saving…");
+  fs.runTransaction(tx=>tx.get(ref).then(snap=>{
+    const arr=(snap.exists && Array.isArray(snap.data().pa)) ? snap.data().pa.slice() : (data.pa||[]).slice();   // seed from the live doc, or from our copy if the doc isn't there yet
+    const i=arr.findIndex(x=>x&&sameName(x.person,person)&&x.quarter===quarter);
+    if(i>=0) arr[i]=copy; else arr.push(copy);
+    const ts=Date.now(); tx.set(ref,{ pa:arr, updatedAt:ts, updatedBy:email }); return { pa:arr, at:ts };
+  })).then(res=>{ data.pa=res.pa; _paState=res.pa; _paAt=res.at; _basePa=res.at; _shadowPa=JSON.stringify(res.pa); setSync("Saved"); })   // keep local == server so a follow-up generic save can't clobber a teammate's record
+    .catch(e=>{ console.error("pa record save failed",e); setSync("⚠ Review didn't save ("+((e&&(e.code||e.message))||"error")+") — try again or tell your admin", true); }); }
 let _paSaveTimer=null;   // debounce the per-keystroke PA notes/QC-answer merge writes
 function savePaRecDebounced(rec){ clearTimeout(_paSaveTimer); _paSaveTimer=setTimeout(()=>savePaRec(rec),650); }
 /* THE BAR (your rule): any "-" on a core value, or any "No" on GWC, is below it.
@@ -15770,7 +15907,8 @@ function renderPAWorksheet(){
   { const pd=$("#pa-delete"); if(pd) pd.onclick=()=>{
       if(!confirm(`Delete ${person}'s ${qLabel(q)} conversation entirely?\n\nThis removes the whole record — your read, their self-assessment, the notes and the completion — from ${person}'s history. This can't be undone.`)) return;
       data.pa=(data.pa||[]).filter(x=>!(x&&sameName(x.person,person)&&x.quarter===q));
-      mergeCompany(comp=>{ comp.pa=(comp.pa||[]).filter(x=>!(x&&sameName(x.person,person)&&x.quarter===q)); }); paPerson=null; renderPeople();
+      save(true);   // build 302: writes the PA doc (multi-doc) or the single doc (legacy) — pa no longer lives in the company doc
+      paPerson=null; renderPeople();
     }; }
   { const rs=$("#pa-reset-self"); if(rs) rs.onclick=()=>{
       if(!confirm(`Reset ${person}'s self-assessment for ${qLabel(q)}?\n\nThis clears the ratings and the written answers ${person} entered about themselves, so they can fill them in again. Your read, the final rating and your notes stay put.`)) return;
