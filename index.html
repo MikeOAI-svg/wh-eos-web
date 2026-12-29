@@ -5486,7 +5486,10 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=303;
+/* 304: QC status shows "Complete" even when the person is below the bar (the two are
+   independent — below-bar is the rating, Complete is the conversation being closed).
+   Both pills now render together instead of the bar pill hiding completion. */
+const BUILD=304;
 try{ window.EOS_BUILD=BUILD; }catch(e){}   // build 301: type EOS_BUILD in the console to confirm which build is actually live (there is no build # in the UI)
 // Build 303 (2026-12-28): HARDENING after a data-loss incident. Build 302's migration (seeding workspaces/main_pa
 // from the company doc) ran during a mixed-build deploy window with people mid-work; browsers took turns writing
@@ -15750,8 +15753,14 @@ function paRow(person,q){
   const cc=preview?"self-cell":"";
   const cells=CORE_VALUES.map(c=>{ const v=shown?(shown.v[c.k]||""):""; return `<td class="rc ${cc} ${v==="-"?"bad":v==="+/-"?"mid":v==="+"?"good":""}">${v||"—"}</td>`; }).join("")
     + GWC_KEYS.map(g=>{ const v=shown?(shown[g.k]||""):""; return `<td class="rc ${cc} ${v==="N"?"bad":v==="Y"?"good":""}">${v||"—"}</td>`; }).join("");
+  // Complete (the conversation is finished) and Below-bar (how they rated) are INDEPENDENT.
+  // A below-bar person can still have a completed conversation — show BOTH, never let the
+  // bar pill hide the fact that we closed it out.
+  const done=!!(r&&r.status==="complete");
   const status=leaderRead
-    ? (low?`<span class="pill red">▲ Below bar</span>`:(r&&r.status==="complete"?`<span class="pill green">Complete</span>`:`<span class="pill green">At/above bar</span>`))
+    ? (done
+        ? `<span class="pill green">Complete</span>${low?` <span class="pill red">▲ Below bar</span>`:""}`
+        : (low?`<span class="pill red">▲ Below bar</span>`:`<span class="pill green">At/above bar</span>`))
     : (seeSelf&&selfStarted?`<span class="pill blue" title="They've self-assessed — add your own read to reconcile">${selfDone?"Self submitted":"Self (partial)"} · your read pending</span>`:`<span class="pill amber">Not rated</span>`);
   const tick=(seeSelf&&selfDone)?'<span class="self-tick" title="Self-assessment submitted">✓ self</span>'
     :(seeSelf&&selfStarted?'<span class="self-tick" title="Partly filled in">◐ self</span>':'');
@@ -15813,7 +15822,7 @@ function renderPAWorksheet(){
     <button class="btn ghost sm" id="pa-back">‹ Back to my people</button>
     <div class="pa-head"><div><h2 style="margin:8px 0 2px">${esc(person)}</h2>
       <div class="hint">Quarterly Conversation · ${qLabel(q)}${(r.qc&&r.qc.held)?` · held ${fmtShort(r.qc.held)}`:""}</div></div>
-      ${low?`<span class="pill red">▲ Below the bar</span>`:rateDone(r.sup)?`<span class="pill green">At/above bar</span>`:`<span class="pill amber">Not rated yet</span>`}</div>
+      ${r.status==="complete"?`<span class="pill green">Complete</span> `:""}${low?`<span class="pill red">▲ Below the bar</span>`:rateDone(r.sup)?`<span class="pill green">At/above bar</span>`:`<span class="pill amber">Not rated yet</span>`}</div>
     ${archived
       ? `<div class="pa-archived" style="margin:8px 2px 0">🗄 <b>${esc(qLabel(q))} — archived.</b> The full conversation is here to read. It's a locked record of a past quarter; switch to <b>${esc(qLabel(curQuarter()))}</b> on the people list to make changes.</div>`
       : (!canEdit?`<div class="hint" style="margin:8px 2px 0;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card)">👁 <b>Read-only.</b> ${esc(person)} is in your branch${directMgr?` — their direct leader is <b>${esc(directMgr)}</b>`:""}. You can see everything; only their direct leader${isEvalAdmin()?" (or HR)":""} changes the ratings, notes and status.</div>`:"")}
