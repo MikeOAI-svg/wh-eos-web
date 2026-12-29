@@ -5486,8 +5486,14 @@ let baseAt=0, remoteAt=0;
    want pushed to already-open browsers. It rides along in the shared doc (state.meta.build):
    the first client running the new deploy publishes it; every other open browser sees its own
    BUILD is behind → shows the "new version" bar and auto-reloads once that person is idle. */
-const BUILD=302;
+const BUILD=303;
 try{ window.EOS_BUILD=BUILD; }catch(e){}   // build 301: type EOS_BUILD in the console to confirm which build is actually live (there is no build # in the UI)
+// Build 303 (2026-12-28): HARDENING after a data-loss incident. Build 302's migration (seeding workspaces/main_pa
+// from the company doc) ran during a mixed-build deploy window with people mid-work; browsers took turns writing
+// their PARTIAL in-memory pa array over the shared doc until it collapsed to 2 records. Recovered all 194 reviews
+// from the rolling backups. Structural fix so it CANNOT recur: the bulk PA write now MERGES into the server's set
+// (server records are the floor — ours overlay/add, never drop) and only records EXPLICITLY deleted this session
+// (_paDeletes) are removed. A stale/partial copy can no longer wipe reviews it simply hasn't loaded yet.
 // Build 302: the company doc (workspaces/main) grew to the point every save failed — the People Analyzer
 // array (`pa`) alone was ~half the doc and climbs all quarter as reviews are filled in, pushing the single
 // company doc up against Firestore's hard 1 MiB/doc cap. Past that, EVERY write (PA, My Board, anything that
@@ -6238,6 +6244,7 @@ const PA_PATH = WS_PATH+"_pa";              // workspaces/main_pa — the People
 let _paState=null;                          // the pa array from the PA doc (null until first snapshot)
 let _paAt=0, _basePa=0, _shadowPa="";       // latest/based version + last-persisted JSON (mirror of the company/team guards)
 let _paUnsub=null, _gotPa=false, _paDocExists=null, _paSeeded=false, _paShrunk=false;
+let _paDeletes=new Set();   // build 303: keys (person||quarter) the user EXPLICITLY deleted this session — the only records a merge write is allowed to remove
 // What we WRITE as the company doc. We only drop pa ONCE the PA doc is the live source of truth (_paState set);
 // before that (pre-seed window) we keep pa in the company doc so a reader never sees the roster blank and a
 // generic save can never seed an empty pa doc. assembleMulti's fallback mirrors this exact gate.
@@ -6635,24 +6642,26 @@ function persistMulti(){
       }).catch(e=>{console.error("company write",e); throw e;}));
     }
   }
-  // Build 302: the People Analyzer doc (workspaces/main_pa). Same version-guard shape as the company/team docs.
-  // This is the BULK path (a rename/delete/clear that rewrites the whole array); single-rating saves go through
-  // savePaRec's per-record merge so two conductors on different people never conflict.
+  // Build 303: the People Analyzer doc (workspaces/main_pa) — MERGE, never replace. The server's records are the
+  // floor: we overlay/add ours (by person+quarter) and drop ONLY the keys this session explicitly deleted. This is
+  // what makes the whole-array write safe — a browser that booted with a partial/empty pa (the build-302 incident)
+  // can no longer wipe reviews it never loaded. Single-rating saves still go through savePaRec's per-record merge.
+  const paKey=x=>((x&&x.person)||"").trim().toLowerCase()+"||"+((x&&x.quarter)||"");
   const paJson=JSON.stringify(data.pa||[]);
   if(paJson!==_shadowPa){
-    const ref=db.doc(PA_PATH), basePa=_basePa||0, arr=JSON.parse(paJson);
+    const ref=db.doc(PA_PATH), arr=JSON.parse(paJson), dels=_paDeletes;
     _shadowPa=paJson; wrote++;
-    if(!db.runTransaction){ proms.push(ref.set({ pa:arr, updatedAt:now, updatedBy:email }).then(()=>"ok").catch(e=>{console.error("pa write",e); throw e;})); _paAt=now; _basePa=now; }
+    const mergeWrite=(srv)=>{ const map={}; (Array.isArray(srv)?srv:[]).forEach(r=>{ if(r&&r.person&&r.quarter) map[paKey(r)]=r; });
+      arr.forEach(r=>{ if(r&&r.person&&r.quarter) map[paKey(r)]=r; });                 // ours overlay/add
+      if(dels&&dels.size) dels.forEach(k=>{ delete map[k]; });                          // honor explicit deletes only
+      return Object.values(map); };
+    if(!db.runTransaction){ const merged=mergeWrite(_paState); proms.push(ref.set({ pa:merged, updatedAt:now, updatedBy:email }).then(()=>"ok").catch(e=>{console.error("pa write",e); throw e;})); _paAt=now; _basePa=now; }
     else {
       proms.push(db.runTransaction(tx=>tx.get(ref).then(snap=>{
-        const srvAt=(snap.exists&&snap.data()&&snap.data().updatedAt)||0;
-        if(srvAt>basePa) return { stale:true, pa:(snap.exists&&snap.data()&&snap.data().pa)||null, at:srvAt };
-        const ts=Date.now(); tx.set(ref,{ pa:arr, updatedAt:ts, updatedBy:email }); return { stale:false, at:ts };
-      })).then(res=>{
-        if(res.stale){ if(res.pa){ _paState=res.pa; _paAt=res.at; _basePa=res.at; adoptMulti(); }
-          setSync("Kept the latest reviews — re-check your last change",true); return "stale"; }
-        _paAt=res.at; _basePa=res.at; return "ok";
-      }).catch(e=>{console.error("pa write",e); throw e;}));
+        const srv=(snap.exists&&Array.isArray(snap.data().pa))?snap.data().pa:[];
+        const merged=mergeWrite(srv);
+        const ts=Date.now(); tx.set(ref,{ pa:merged, updatedAt:ts, updatedBy:email }); return { at:ts };
+      })).then(res=>{ _paAt=res.at; _basePa=res.at; return "ok"; }).catch(e=>{console.error("pa write",e); throw e;}));
     }
   }
   allSyncTeams().forEach(t=>{ const tj=JSON.stringify(t);
@@ -9186,6 +9195,7 @@ function paRec(person, quarter, make){
 // click isn't lost to the sync-adopt race, and two conductors rating different people never clobber each other.
 // Build 302: pa moved to its own doc (workspaces/main_pa); pre-multi-doc installs still merge into the company doc.
 function savePaRec(rec){ if(!rec) return; const person=rec.person, quarter=rec.quarter, copy=JSON.parse(JSON.stringify(rec));
+  try{ _paDeletes.delete(((person||"").trim().toLowerCase())+"||"+(quarter||"")); }catch(e){}   // build 303: (re)saving a record un-marks any earlier delete of the same person+quarter
   if(Array.isArray(data.pa)){ const li=data.pa.findIndex(x=>x&&sameName(x.person,person)&&x.quarter===quarter); if(li>=0) data.pa[li]=rec; else data.pa.push(rec); }
   if(!MULTI){ mergeCompany(comp=>{ comp.pa=comp.pa||[]; const i=comp.pa.findIndex(x=>x&&sameName(x.person,person)&&x.quarter===quarter);
     if(i>=0) comp.pa[i]=copy; else comp.pa.push(copy); }); return; }
@@ -15906,8 +15916,9 @@ function renderPAWorksheet(){
     }; }
   { const pd=$("#pa-delete"); if(pd) pd.onclick=()=>{
       if(!confirm(`Delete ${person}'s ${qLabel(q)} conversation entirely?\n\nThis removes the whole record — your read, their self-assessment, the notes and the completion — from ${person}'s history. This can't be undone.`)) return;
+      try{ _paDeletes.add(((person||"").trim().toLowerCase())+"||"+(q||"")); }catch(e){}   // build 303: mark this an INTENTIONAL delete so the merge write actually removes it (the merge keeps every other server record)
       data.pa=(data.pa||[]).filter(x=>!(x&&sameName(x.person,person)&&x.quarter===q));
-      save(true);   // build 302: writes the PA doc (multi-doc) or the single doc (legacy) — pa no longer lives in the company doc
+      save(true);   // writes the PA doc (multi-doc) or the single doc (legacy) — pa no longer lives in the company doc
       paPerson=null; renderPeople();
     }; }
   { const rs=$("#pa-reset-self"); if(rs) rs.onclick=()=>{
