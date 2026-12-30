@@ -5489,7 +5489,16 @@ let baseAt=0, remoteAt=0;
 /* 304: QC status shows "Complete" even when the person is below the bar (the two are
    independent — below-bar is the rating, Complete is the conversation being closed).
    Both pills now render together instead of the bar pill hiding completion. */
-const BUILD=304;
+/* 305: Accountability Chart moved into its OWN doc (workspaces/main_ac), mirroring the
+   People-Analyzer split. ONLY acPersist writes it (read-latest-mutate-one-seat transaction),
+   so a generic/stale save can no longer drag a whole stale chart over everyone — the cause of
+   people landing on other branches' seats (a visibility/compliance risk). Adds: (a) write-time
+   enforcement — a seat that GAINS an occupant must be editable by the editor (canEditSeat), so
+   nobody can be added to another branch's seat; (b) an append-only per-seat audit log
+   (who/when/added/removed/moved), surfaced via a new "History" button on the chart. One-time
+   auto-migration seeds main_ac from the company doc, then strips the chart out of it. REQUIRES a
+   hard refresh of every open tab after deploy (same as the 303 PA split). */
+const BUILD=305;
 try{ window.EOS_BUILD=BUILD; }catch(e){}   // build 301: type EOS_BUILD in the console to confirm which build is actually live (there is no build # in the UI)
 // Build 303 (2026-12-28): HARDENING after a data-loss incident. Build 302's migration (seeding workspaces/main_pa
 // from the company doc) ran during a mixed-build deploy window with people mid-work; browsers took turns writing
@@ -5822,6 +5831,7 @@ function mergeCompany(applyCompany){
     applyCompany(comp);
     comp.teamOrder=(data.teams||[]).map(t=>t.id); comp.meta=comp.meta||{}; comp.meta.multiDoc=true; comp.meta.build=Math.max(BUILD, comp.meta.build||0);
     if(MULTI && _paState!=null) delete comp.pa;   // build 302: once the PA doc is live, strip pa so this write stays small (also sheds the stale pa still sitting in a pre-migration company doc); keep it until then so pa is never lost
+    if(MULTI && _acState!=null) delete comp.accountability;   // build 305: same for the chart — once its own doc is live, never re-persist it into the company doc
     const ts=Date.now(); tx.set(ref,{ state:comp, updatedAt:ts, updatedBy:email }); return { state:comp, at:ts };
   })).then(res=>{ _companyState=res.state; _companyAt=res.at; _baseCompany=res.at; _shadowCompany=JSON.stringify(companyDocOf(data)); setSync("Saved"); })
     .catch(e=>{ console.error("company merge tx failed — falling back",e); save(true); });
@@ -6167,7 +6177,7 @@ function startSync(){
     const at=snap.data().updatedAt||0;
     if((((incoming||{}).meta||{}).build||0) > BUILD) markUpdate();   // a newer version is live → nudge this browser
     if(incoming && incoming.meta && incoming.meta.multiDoc){        // PER-TEAM MODE: main doc holds company fields, teams live in their own docs
-      MULTI=true; _companyState=incoming; _companyAt=at; _gotCompany=true; ensureTeamsSub(); ensurePaSub();
+      MULTI=true; _companyState=incoming; _companyAt=at; _gotCompany=true; ensureTeamsSub(); ensurePaSub(); ensureAcSub();
       if(!_multiBooted) maybeMultiBoot(); else adoptMulti();
       return;
     }
@@ -6248,10 +6258,18 @@ let _paState=null;                          // the pa array from the PA doc (nul
 let _paAt=0, _basePa=0, _shadowPa="";       // latest/based version + last-persisted JSON (mirror of the company/team guards)
 let _paUnsub=null, _gotPa=false, _paDocExists=null, _paSeeded=false, _paShrunk=false;
 let _paDeletes=new Set();   // build 303: keys (person||quarter) the user EXPLICITLY deleted this session — the only records a merge write is allowed to remove
-// What we WRITE as the company doc. We only drop pa ONCE the PA doc is the live source of truth (_paState set);
-// before that (pre-seed window) we keep pa in the company doc so a reader never sees the roster blank and a
-// generic save can never seed an empty pa doc. assembleMulti's fallback mirrors this exact gate.
-function companyDocOf(d){ const c=companyOf(d); if(MULTI && _paState!=null) delete c.pa; return c; }
+// Build 305: the Accountability Chart gets its OWN doc (workspaces/main_ac), exactly like pa. The chart drives
+// visibility/conduct rights, and it used to ride inside the shared company doc — so any generic save wrote the
+// whole stale chart over everyone (that's how people landed on the wrong branch's seats). With it in its own doc,
+// ONLY acPersist writes it, via a read-latest-mutate-one-seat transaction, so an unrelated save can't touch it.
+const AC_PATH = WS_PATH+"_ac";              // workspaces/main_ac — the chart doc { accountability, log, updatedAt, updatedBy }
+let _acState=null;                          // the accountability object from the AC doc (null until first snapshot)
+let _acAt=0, _baseAc=0, _shadowAc="";       // latest/based version + last-persisted JSON (mirror of the company/pa guards)
+let _acUnsub=null, _gotAc=false, _acDocExists=null, _acSeeded=false, _acShrunk=false, _acLog=[];
+// What we WRITE as the company doc. We only drop pa/accountability ONCE their own docs are the live source of truth
+// (_paState/_acState set); before that (pre-seed window) we keep them in the company doc so a reader never sees a
+// blank and a generic save can never seed an empty sub-doc. assembleMulti's fallbacks mirror these exact gates.
+function companyDocOf(d){ const c=companyOf(d); if(MULTI && _paState!=null) delete c.pa; if(MULTI && _acState!=null) delete c.accountability; return c; }
 // BOARD BLINK GUARD signature (build 253). My Board aggregates across EVERY team (Rocks/measurables/to-dos I
 // own) plus the company doc (my direct reports off the chart, their ratings & QC schedules). So it can't use
 // the simple single-team guard — but almost every incoming write (another team's live L10, someone else's
@@ -6401,9 +6419,12 @@ function assembleMulti(){
   // Build 302: pa now rides its OWN doc. Prefer the PA doc; before it's seeded (or if it hasn't arrived yet)
   // fall back to whatever pa the company doc still carries, so there's never a window with the roster blank.
   if(MULTI) merged.pa = (_paState!=null) ? _paState : ((_companyState&&_companyState.pa)||[]);
+  // Build 305: the accountability chart rides its OWN doc too. Prefer the AC doc; before it's seeded (or if it
+  // hasn't arrived yet) fall back to the company doc's chart, so the chart is never blank mid-migration.
+  if(MULTI) merged.accountability = (_acState!=null) ? _acState : ((_companyState&&_companyState.accountability)||merged.accountability);
   return merged;
 }
-function refreshShadows(){ _shadowCompany=JSON.stringify(companyDocOf(data)); _shadowPa=JSON.stringify(data.pa||[]); _shadowTeams={}; allSyncTeams().forEach(t=>{ _shadowTeams[t.id]=JSON.stringify(t); }); }
+function refreshShadows(){ _shadowCompany=JSON.stringify(companyDocOf(data)); _shadowPa=JSON.stringify(data.pa||[]); _shadowAc=JSON.stringify((data.accountability)||null); _shadowTeams={}; allSyncTeams().forEach(t=>{ _shadowTeams[t.id]=JSON.stringify(t); }); }
 function adoptMulti(){
   // CHEAP GUARD FIRST. During active typing / a click in progress / our own write still confirming we won't
   // rebuild anyway — so don't assemble + stringify the WHOLE workspace on every incoming snapshot just to find
@@ -6430,7 +6451,7 @@ function adoptMulti(){
     scheduleAdoptMulti(); return;   // ONE coalesced retry — never a stack of full-workspace assemblies while someone types
   }
   const merged=assembleMulti(), json=JSON.stringify(merged);
-  if(json===lastAdopted){ _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; _basePa=_paAt; return; }   // content unchanged since our last adopt — just advance the version markers (the server only re-stamped what we already hold)
+  if(json===lastAdopted){ _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; _basePa=_paAt; _baseAc=_acAt; return; }   // content unchanged since our last adopt — just advance the version markers (the server only re-stamped what we already hold)
   lastAdopted=json;
   const sc=$("main")?$("main").scrollTop:0;
   const pend=pendingMeetingTodos();
@@ -6508,7 +6529,7 @@ function adoptMulti(){
   const bigpicUnaffected = _multiBooted && currentView==="bigpic" && !sameAsScreen
      && teamQuietSig(nextData)===teamQuietSig(data);
   _flickerDiag(nextData, data);   // build 301: OFF unless localStorage.eosDbgFlicker — logs what churns on the draft board
-  data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; _basePa=_paAt;   // local data now reflects the received team + company + pa versions
+  data=nextData; syncMeetingRef(); refreshShadows(); _baseAt=Object.assign({},_teamAt); _baseCompany=_companyAt; _basePa=_paAt; _baseAc=_acAt;   // local data now reflects the received team + company + pa + chart versions
   const recovered = reMergeMeetingTodos(pend); if(recovered) saveL10(true);   // a To-Do you just added survived the per-team refresh
   if(_multiBooted && (!sameAsScreen || recovered) && !((viewUnaffected||companyUnaffected||boardUnaffected||peopleUnaffected||pulseUnaffected||visionUnaffected||healthUnaffected||coRocksUnaffected||bigpicUnaffected) && !recovered)){
     // Preserve the caret: if the cursor is in a note/IDS box, put it back after the rebuild so a teammate's
@@ -6549,6 +6570,7 @@ function maybeMultiBoot(){ if(!_gotCompany||!_gotTeams) return; adoptMulti(); if
   // (it gates on _multiBooted). Drive it once here — a missing doc fires its snapshot just once, so we can't wait
   // for another. Both are idempotent (guarded by _paSeeded / _paShrunk).
   if(_paDocExists===false) ensurePaSeed(); else if(_paState!=null) shrinkCompanyOnce();
+  if(_acDocExists===false) ensureAcSeed(); else if(_acState!=null) shrinkCompanyAcOnce();   // build 305: same drive-once for the chart doc
 } }
 function ensureTeamsSub(){
   if(_teamsUnsub) return;
@@ -6615,6 +6637,44 @@ function shrinkCompanyOnce(){
   if(!MULTI || _paShrunk || _paState==null) return;
   if(!(_companyState && _companyState.pa && _companyState.pa.length)) { _paShrunk=true; return; }   // company doc already pa-free → nothing to shrink
   _paShrunk=true; _shadowCompany=""; save(true);   // empty shadow forces persistMulti to rewrite the (now pa-stripped) company doc
+}
+// Build 305: subscribe to the chart doc (workspaces/main_ac). Mirrors the pa listener — feeds _acState, which
+// assembleMulti layers over the company doc. Boot is NOT gated on it; until it arrives, assembleMulti falls back
+// to the chart the company doc still carries, so the chart is never blank.
+function ensureAcSub(){
+  if(_acUnsub || !MULTI) return;
+  _acUnsub=firebase.firestore().doc(AC_PATH).onSnapshot(snap=>{
+    if(snap.metadata.hasPendingWrites) return;             // echo of our own write — wait for the server copy
+    _acDocExists = snap.exists;
+    if(snap.exists){ _acState = snap.data().accountability||null; _acAt = snap.data().updatedAt||0; _acLog = Array.isArray(snap.data().log)?snap.data().log:[]; }
+    else { _acState = null; }                              // not migrated yet → assembleMulti uses company.accountability
+    _gotAc=true;
+    if(!_multiBooted) maybeMultiBoot(); else adoptMulti();
+    if(snap.exists===false && _multiBooted) ensureAcSeed();    // first run after this build ships: create it from the company seed
+    else if(snap.exists && _multiBooted) shrinkCompanyAcOnce(); // chart doc is live → shed accountability from the company doc (one forced write)
+  }, err=>{ console.error("ac sync error",err);
+    try{ if(_acUnsub) _acUnsub(); }catch(e){} _acUnsub=null; setTimeout(ensureAcSub, 4000); });   // re-subscribe like the teams listener
+}
+// ONE-TIME seed: the chart doc doesn't exist yet, so create it from whatever accountability the company doc holds
+// (which is what data.accountability already reflects). GUARD: never seed an empty/seat-less chart over a good one —
+// if our local chart has no seats, wait (a client that actually has the chart will seed it). Idempotent across clients.
+function ensureAcSeed(){
+  if(!MULTI || _acSeeded || _acDocExists!==false) return;
+  const acc=(data.accountability)||null;
+  if(!(acc && Array.isArray(acc.seats) && acc.seats.length)) return;   // don't seed a blank chart — leave _acSeeded false so a client WITH the chart seeds it
+  _acSeeded=true;
+  const db=firebase.firestore(), email=((firebase.auth().currentUser||{}).email)||"";
+  const snap=JSON.parse(JSON.stringify(acc));
+  db.doc(AC_PATH).set({ accountability:snap, log:[], updatedAt:Date.now(), updatedBy:email })
+    .then(()=>{ _shadowAc=JSON.stringify(snap); })   // the server snapshot (exists=true) then drives shrinkCompanyAcOnce
+    .catch(e=>{ _acSeeded=false; console.error("ac seed failed",e); });
+}
+// Once the chart doc is the live source of truth, force ONE company-doc rewrite so the chart still sitting in a
+// pre-migration workspaces/main is dropped. companyDocOf now strips accountability (because _acState is set).
+function shrinkCompanyAcOnce(){
+  if(!MULTI || _acShrunk || _acState==null) return;
+  if(!(_companyState && _companyState.accountability)) { _acShrunk=true; return; }   // company doc already chart-free → nothing to shrink
+  _acShrunk=true; _shadowCompany=""; save(true);   // empty shadow forces persistMulti to rewrite the (now chart-stripped) company doc
 }
 // DIFF-BASED write: only the company doc and/or the team docs that actually changed get written.
 // Team A's edit touches teams/A only — never teams/B — which is the isolation wall.
@@ -9082,18 +9142,19 @@ function finishOnboard(skipSeat){
     const seat=onbSeat?seats.find(s=>s.id===onbSeat&&!seatOpensRestricted(s)):null;
     if(!seat){ $("#onb-msg").textContent=(acFunctionSeats().length&&!onbFac)?"Choose your facility first, then pick your seat.":"Pick your seat from the list — or use the link below if it isn't there yet."; return; }
     seat.names=seatNames(seat);
-    if(!seat.names.some(n=>sameName(n,name))) seat.names.push(name);   // add me to the seat; several people may share it
+    if(!seat.names.some(n=>sameName(n,name))) seat.names.push(name);   // add me to the seat (optimistic local); several people may share it
     delete seat.name;
-    // The seat join must ride the SAME merge as the name claim — claimName only merges the people entry,
-    // so a local-only seat edit was dropped the moment the server's company doc synced back.
     const sid=seat.id;
-    joinSeat=comp=>{ const s=(((comp.accountability||{}).seats)||[]).find(x=>x&&x.id===sid); if(!s) return;
-      s.names=seatNames(s); if(!s.names.some(n=>sameName(n,name))) s.names.push(name); delete s.name; };
+    // Build 305: the seat join writes the CHART doc directly (post-migration) — it's a self-join, so no editor
+    // enforcement, but it's still recorded in the chart's audit log. Pre-migration it rides the company doc.
+    // Kept SEPARATE from claimName's people merge so a synced-back company doc can't drop it.
+    joinSeat=()=>acSeatWriteDirect(seats=>{ const s=seats.find(x=>x&&x.id===sid); if(!s) return;
+      s.names=seatNames(s); if(!s.names.some(n=>sameName(n,name))) s.names.push(name); delete s.name; });
   }
   onbSeat=null; onbName=""; onbFac=null; onbRole=""; onbPickMode=false;
   hideOnboard();
-  claimName(name, joinSeat, joinSeat?"":hint);   // links email→name (+ joins the seat); waiting-room joins carry the role hint for the admin
-  if(!joinSeat) setSync("You're in — an admin will add you to your team shortly. ⏳");
+  claimName(name, null, joinSeat?"":hint);   // links email→name (people entry, company doc); waiting-room joins carry the role hint for the admin
+  if(joinSeat) joinSeat(); else setSync("You're in — an admin will add you to your team shortly. ⏳");
 }
 function askWhoAmI(){
   const names=knownPeople();
@@ -9725,7 +9786,7 @@ function openRestore(){
        if(!confirm("Bring back ONLY the Accountability Chart from "+new Date(p.at).toLocaleString()+"?\n\nThis restores "+ns+" seats — with their colors and layout — and leaves every team's Scorecards, Rocks and recent data exactly as they are now. A restore point is saved first.")) return;
        snapshotNow("before chart-only restore");
        data.accountability=JSON.parse(JSON.stringify(p.state.accountability));
-       lastAdopted=""; save(); closeSheet(); switchView("vision"); setSync("Accountability Chart restored ✓ — team data untouched");
+       lastAdopted=""; acReplaceWhole(data.accountability, "chart restored from "+new Date(p.at).toLocaleString()); save(); closeSheet(); switchView("vision"); setSync("Accountability Chart restored ✓ — team data untouched");
      });
      document.querySelectorAll("[data-restore-cards]").forEach(b=>b.onclick=()=>{
        const p=pts[+b.dataset.restoreCards]; if(p) restoreScorecardsFromPoint(p);
@@ -9738,7 +9799,7 @@ function openRestore(){
        if(!confirm("Restore the whole workspace to "+new Date(p.at).toLocaleString()+"?\n\nEvery team's Rocks, Scorecards, chart and people revert to that point for EVERYONE. Your current state is saved as a restore point first.")) return;
        snapshotNow("before restore");
        data=migrate(JSON.parse(JSON.stringify(p.state)));
-       lastAdopted=""; syncMeetingRef(); save(); closeSheet(); switchView(currentView); setSync("Workspace restored");
+       lastAdopted=""; syncMeetingRef(); if(data.accountability) acReplaceWhole(data.accountability, "whole-workspace restore"); save(); closeSheet(); switchView(currentView); setSync("Workspace restored");
      });
    });
 }
@@ -11457,18 +11518,125 @@ function acSeats(){ const d=acDoc(); if(!Array.isArray(d.seats)) d.seats=[]; ret
    (the company analog of saveRock's merge / upsertById). Local `data` is already mutated by the caller, so the
    screen updates optimistically; `mutateSeats` re-applies the SAME delta to the server's seats array.
    Targets the draft sub-doc when you're arranging a draft chart, the live chart otherwise. */
-function acPersist(mutateSeats){
-  mergeCompany(comp=>{
-    let doc;
-    if(acDraftMode){
-      if(!comp.accountabilityDraft) comp.accountabilityDraft=JSON.parse(JSON.stringify(data.accountabilityDraft||{title:"",schema:3,seats:[]}));
-      doc=comp.accountabilityDraft;
-    } else {
-      doc=comp.accountability||(comp.accountability={title:"",schema:3,seats:[]});
-    }
-    if(!Array.isArray(doc.seats)) doc.seats=[];
-    mutateSeats(doc.seats);
+// Build 305: per-seat diff used for the audit log and for write-time enforcement. Returns one entry per seat
+// that changed (names added/removed, own parent moved, created or deleted).
+function acDiffSeats(before, after){
+  const b={}, a={}; (before||[]).forEach(s=>{ if(s&&s.id) b[s.id]=s; }); (after||[]).forEach(s=>{ if(s&&s.id) a[s.id]=s; });
+  const out=[]; const ids=new Set(Object.keys(b).concat(Object.keys(a)));
+  ids.forEach(id=>{ const bs=b[id], as=a[id];
+    const bn=(bs&&bs.names)||[], an=(as&&as.names)||[];
+    const added=an.filter(x=>!bn.some(y=>sameName(x,y)));
+    const removed=bn.filter(x=>!an.some(y=>sameName(x,y)));
+    const pf=bs?(bs.parent||null):undefined, pt=as?(as.parent||null):undefined;
+    const parentMoved = !!bs && !!as && pf!==pt;
+    const created=!bs&&!!as, deleted=!!bs&&!as;
+    if(added.length||removed.length||parentMoved||created||deleted)
+      out.push({seatId:id, role:((as||bs)||{}).role||"", added, removed, parentFrom:pf, parentTo:pt, parentMoved, created, deleted});
   });
+  return out;
+}
+/* Build 305: the LIVE chart now lives in its own doc (workspaces/main_ac). _acTxWrite is the ONLY path that writes
+   it, via a read-latest-mutate-one-seat transaction — so a generic save can never drag a stale chart over everyone
+   (the cross-branch-access bug). It appends an audit entry per changed seat {who/when/added/removed/moved}, and when
+   `enforce` is on, requires that any seat GAINING an occupant be one the editor may edit (canEditSeat) — so an editor
+   can't add someone to another branch's seat. Self-service writes (a new hire claiming their own seat, a candidate
+   placed on hire) call it with enforce=false: those aren't editor edits, but they still write the one doc + get logged.
+   The DRAFT chart and the pre-migration window still merge into the company doc (drafts don't drive permissions;
+   pre-migration the AC doc isn't live yet). */
+function _acTxWrite(mutateSeats, enforce){
+  const db=firebase.firestore(), ref=db.doc(AC_PATH), email=((firebase.auth().currentUser||{}).email)||"";
+  const revert=()=>{ try{ data.accountability=JSON.parse(JSON.stringify(_acState)); renderAccountability(); }catch(e){} };
+  const build=(snap)=>{
+    const srv=(snap.exists&&snap.data().accountability)?JSON.parse(JSON.stringify(snap.data().accountability)):JSON.parse(JSON.stringify(_acState||{title:"",schema:3,seats:[]}));
+    if(!Array.isArray(srv.seats)) srv.seats=[];
+    const before=JSON.parse(JSON.stringify(srv.seats));
+    mutateSeats(srv.seats);
+    const diffs=acDiffSeats(before, srv.seats);
+    if(!diffs.length) return null;
+    if(enforce){
+      if(!canEditChart()) throw new Error("AC_DENIED");
+      for(const d of diffs){ if((d.added&&d.added.length) && !canEditSeat(d.seatId)) throw new Error("AC_DENIED"); }
+    }
+    const log=(snap.exists&&Array.isArray(snap.data().log))?snap.data().log.slice():[];
+    const ts=Date.now();
+    diffs.forEach(d=>log.push({ts, by:email, seatId:d.seatId, role:d.role, added:d.added, removed:d.removed,
+      parentFrom:(d.parentMoved?d.parentFrom:undefined), parentTo:(d.parentMoved?d.parentTo:undefined), created:d.created||undefined, deleted:d.deleted||undefined}));
+    while(log.length>500) log.shift();
+    return { accountability:srv, log, at:ts };
+  };
+  const done=res=>{ if(!res) return; _acState=res.accountability; _acAt=res.at; _baseAc=res.at; _shadowAc=JSON.stringify(res.accountability); setSync("Saved"); };
+  const fail=e=>{ if(e&&e.message==="AC_DENIED"){ revert(); setSync("You can only edit seats in your own branch", true); }
+    else { console.error("ac write failed",e); revert(); setSync("⚠ Chart change didn't save — try again", true); } };
+  if(!db.runTransaction){
+    ref.get().then(snap=>{ const r=build(snap); if(!r) return; return ref.set({accountability:r.accountability, log:r.log, updatedAt:r.at, updatedBy:email}).then(()=>done(r)); }).catch(fail);
+    return;
+  }
+  db.runTransaction(tx=>tx.get(ref).then(snap=>{ const r=build(snap); if(!r) return null; tx.set(ref,{accountability:r.accountability, log:r.log, updatedAt:r.at, updatedBy:email}); return r; })).then(done).catch(fail);
+}
+// EDITOR edits (add/remove/move seats from the chart UI) — branch-scoped enforcement on.
+function acPersist(mutateSeats){
+  if(acDraftMode || !MULTI || _acState==null){
+    mergeCompany(comp=>{
+      let doc;
+      if(acDraftMode){
+        if(!comp.accountabilityDraft) comp.accountabilityDraft=JSON.parse(JSON.stringify(data.accountabilityDraft||{title:"",schema:3,seats:[]}));
+        doc=comp.accountabilityDraft;
+      } else {
+        doc=comp.accountability||(comp.accountability={title:"",schema:3,seats:[]});
+      }
+      if(!Array.isArray(doc.seats)) doc.seats=[];
+      mutateSeats(doc.seats);
+    });
+    return;
+  }
+  _acTxWrite(mutateSeats, true);
+}
+// SELF-SERVICE / SYSTEM seat writes (onboarding self-join, hire fills seat) — no editor enforcement, still audited.
+// Pre-migration these still ride the company doc; once the chart doc is live they write it directly.
+function acSeatWriteDirect(mutateSeats){
+  if(!MULTI || _acState==null){
+    mergeCompany(comp=>{ const doc=comp.accountability||(comp.accountability={title:"",schema:3,seats:[]}); if(!Array.isArray(doc.seats)) doc.seats=[]; mutateSeats(doc.seats); });
+    return;
+  }
+  _acTxWrite(mutateSeats, false);
+}
+// INTENTIONAL full-chart replacement (publish a draft chart, restore the chart from a backup). Unlike the generic
+// stale-overwrite bug this is a deliberate admin action, so a whole-object write is correct. One bulk audit entry.
+function acReplaceWhole(newAcc, note){
+  const acc=JSON.parse(JSON.stringify(newAcc||{title:"",schema:3,seats:[]})); if(!Array.isArray(acc.seats)) acc.seats=[];
+  if(!MULTI || _acState==null){ mergeCompany(comp=>{ comp.accountability=acc; }); return; }
+  const db=firebase.firestore(), ref=db.doc(AC_PATH), email=((firebase.auth().currentUser||{}).email)||"";
+  const build=snap=>{ const log=(snap.exists&&Array.isArray(snap.data().log))?snap.data().log.slice():[]; const ts=Date.now();
+    log.push({ts, by:email, bulk:true, note:note||"chart replaced", seats:acc.seats.length}); while(log.length>500) log.shift();
+    return { log, at:ts }; };
+  const done=r=>{ _acState=acc; _acAt=r.at; _baseAc=r.at; _shadowAc=JSON.stringify(acc); setSync("Saved"); };
+  const fail=e=>{ console.error("ac replace failed",e); setSync("⚠ Chart change didn't save — try again", true); };
+  if(!db.runTransaction){ ref.get().then(snap=>{ const r=build(snap); return ref.set({accountability:acc, log:r.log, updatedAt:r.at, updatedBy:email}).then(()=>done(r)); }).catch(fail); return; }
+  db.runTransaction(tx=>tx.get(ref).then(snap=>{ const r=build(snap); tx.set(ref,{accountability:acc, log:r.log, updatedAt:r.at, updatedBy:email}); return r; })).then(done).catch(fail);
+}
+// Build 305: read-only "who changed what, when" for the chart. Reads the append-only _acLog captured from the AC
+// doc. Answers "how did <person> get on <seat>" without reverse-engineering backups.
+function openAcHistory(){
+  const roleOf=id=>{ try{ const s=(acSeats()||[]).find(x=>x&&x.id===id); return s?(s.role||"a seat"):"a removed seat"; }catch(e){ return "a seat"; } };
+  const fmt=t=>{ try{ return new Date(t).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); }catch(e){ return ""; } };
+  const log=(_acLog||[]).slice().sort((a,b)=>(b.ts||0)-(a.ts||0));
+  const rows=log.map(e=>{
+    const bits=[];
+    (e.added||[]).forEach(n=>bits.push(`<span class="pill green">+ ${esc(n)}</span>`));
+    (e.removed||[]).forEach(n=>bits.push(`<span class="pill red">− ${esc(n)}</span>`));
+    if(e.created) bits.push(`<span class="pill">seat created</span>`);
+    if(e.deleted) bits.push(`<span class="pill">seat deleted</span>`);
+    if(e.parentTo!==undefined || e.parentFrom!==undefined) bits.push(`<span class="pill">moved under ${esc(roleOf(e.parentTo))}</span>`);
+    const who=(e.by||"").replace(/@.*/,"");
+    return `<div class="field" style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div style="min-width:118px;color:var(--muted);font-size:12px">${fmt(e.ts)}</div>
+      <div style="flex:1"><div style="font-weight:700">${esc(e.role||roleOf(e.seatId))}</div>
+        <div style="margin:3px 0">${bits.join(" ")||'<span class="pill">changed</span>'}</div>
+        <div style="color:var(--muted);font-size:12px">by ${esc(who)}</div></div></div>`;
+  }).join("");
+  openSheet(`<h2 style="margin:0 0 4px">Seat change history</h2>
+    <div class="hint" style="margin:0 0 10px">Every add, removal and move on the chart — newest first. Keeps the most recent 500 changes.</div>
+    ${rows||'<div class="empty">No chart changes recorded yet. Changes made from now on will appear here.</div>'}`);
 }
 // ===== CYCLE SAFETY for the accountability chart =====
 // A seat's parent is a free pointer. If a reparent ever makes a seat report (directly or through a chain) back
@@ -11492,7 +11660,9 @@ function publishDraftChart(){ if(!canDraftChart()||!data.accountabilityDraft) re
   if(!confirm("Publish this draft as the LIVE Accountability Chart?\n\nIt replaces the current chart for everyone ("+n+" seat"+(n===1?"":"s")+"). A restore point is saved first, so you can roll it back from Admin → Restore points.")) return;
   snapshotNow("before publishing draft chart");
   data.accountability=JSON.parse(JSON.stringify(data.accountabilityDraft));
-  delete data.accountabilityDraft; acDraftMode=false; acFocus=null; save(); renderAccountability(); setSync("Draft published as the live chart ✓");
+  delete data.accountabilityDraft; acDraftMode=false; acFocus=null;
+  acReplaceWhole(data.accountability, "draft chart published");   // chart → its own doc (post-migration); save() below handles the draft removal + the rest
+  save(); renderAccountability(); setSync("Draft published as the live chart ✓");
 }
 function discardDraftChart(){ if(!canDraftChart()||!data.accountabilityDraft) return;
   if(!confirm("Discard the draft chart? Everything you built in the draft is deleted. The live chart is unchanged.")) return;
@@ -11565,7 +11735,7 @@ function renderAccountability(){
     </div>
     <div class="ac-right">
       ${(acView==='chart')
-        ? `<div class="ac-zoom"><button data-zoom="out">−</button><button data-zoom="fit">Fit</button><button data-zoom="in">+</button>${canEditChart()?`${acDraftMode?"":`<button data-zoom="person" title="Add a team member">＋Person</button>`}<button data-zoom="add" title="Add seat">＋Seat</button>`:""}</div>`
+        ? `<div class="ac-zoom"><button data-zoom="out">−</button><button data-zoom="fit">Fit</button><button data-zoom="in">+</button>${canEditChart()?`${acDraftMode?"":`<button data-zoom="person" title="Add a team member">＋Person</button><button data-zoom="hist" title="Seat change history — who changed what, and when">History</button>`}<button data-zoom="add" title="Add seat">＋Seat</button>`:""}</div>`
         : (canEditChart()?`<button class="btn sm" id="addSeatL">+ Add Seat</button>`:"")}
       <button class="btn sm" id="acCopy" title="Copy the chart to paste into Slides, Word, Excel, Figma or an org-chart tool">⧉ Copy Chart</button>
       <button class="btn sm" id="acPrint" title="Print the Accountability Chart — graphical, one facility per page, fit to page">🖨 Print Chart</button>
@@ -11599,6 +11769,7 @@ function renderAccountability(){
   if(acView==="chart"){ wrap.querySelectorAll("[data-zoom]").forEach(b=>b.onclick=()=>{ const a=b.dataset.zoom;
     if(a==="add"){ addSeatUnder(null); return; }
     if(a==="person"){ addMemberWizard(); return; }
+    if(a==="hist"){ openAcHistory(); return; }
     if(!_d3chart) return;
     if(a==="in") _d3chart.zoomIn(); else if(a==="out") _d3chart.zoomOut(); else if(a==="fit") _d3chart.fit(); }); }
   const addL=$("#addSeatL"); if(addL) addL.onclick=()=>addSeatUnder(null);
@@ -12182,6 +12353,7 @@ function setupChartControls(){
     const a=b.dataset.zoom;
     if(a==="add"){ addSeatUnder(null); return; }
     if(a==="person"){ addMemberWizard(); return; }
+    if(a==="hist"){ openAcHistory(); return; }
     if(a==="fit"){ fitChart(); return; }
     if(a==="in") chartZoom=Math.min(1.8,chartZoom*1.25);
     if(a==="out") chartZoom=Math.max(0.15,chartZoom/1.25);
@@ -16723,14 +16895,12 @@ function recHire(c){
   $("#hire-cancel").onclick=()=>recCard(c._id||c.id);
   $("#hire-go").onclick=()=>{
     const hd=($("#hire-date").value||todayIso());
-    // Apply locally for instant UI, then persist BOTH company changes in ONE mergeCompany — two separate
-    // merges race against the same server read and clobber each other (that dropped the seat fill).
-    if(s){ s.names=seatNames(s); if(!s.names.some(n=>sameName(n,c.name))) s.names.push(c.name); delete s.open; }   // fill the seat on the chart
+    // Apply locally for instant UI, then persist. Build 305: the hire date stays in the company doc; the seat fill
+    // writes the CHART doc directly (system placement, no editor enforcement) and is recorded in the chart audit log.
+    if(s){ s.names=seatNames(s); if(!s.names.some(n=>sameName(n,c.name))) s.names.push(c.name); delete s.open; }   // fill the seat on the chart (optimistic local)
     if(c.name){ data.hireDates=data.hireDates||{}; data.hireDates[evNameKey(c.name)]=hd; }                        // hire date → evaluation due date
-    mergeCompany(comp=>{
-      if(s){ const cs=(((comp.accountability||{}).seats)||[]).find(x=>x&&x.id===s.id); if(cs){ cs.names=seatNames(cs); if(!cs.names.some(n=>sameName(n,c.name))) cs.names.push(c.name); delete cs.open; } }
-      if(c.name){ comp.hireDates=comp.hireDates||{}; comp.hireDates[evNameKey(c.name)]=hd; }
-    });
+    if(c.name){ mergeCompany(comp=>{ comp.hireDates=comp.hireDates||{}; comp.hireDates[evNameKey(c.name)]=hd; }); }
+    if(s){ acSeatWriteDirect(seats=>{ const cs=seats.find(x=>x&&x.id===s.id); if(cs){ cs.names=seatNames(cs); if(!cs.names.some(n=>sameName(n,c.name))) cs.names.push(c.name); delete cs.open; } }); }
     // 3) candidate → Hired
     c.stage="hired"; c.archived=true; c.outcome="Hired "+hd; recLog(c,"hired"); recSaveCandidate(c);
     const invite=$("#hire-invite")&&$("#hire-invite").checked;
