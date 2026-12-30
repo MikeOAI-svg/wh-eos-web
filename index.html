@@ -5498,7 +5498,12 @@ let baseAt=0, remoteAt=0;
    (who/when/added/removed/moved), surfaced via a new "History" button on the chart. One-time
    auto-migration seeds main_ac from the company doc, then strips the chart out of it. REQUIRES a
    hard refresh of every open tab after deploy (same as the 303 PA split). */
-const BUILD=305;
+/* 306: HOTFIX for a 305 seed-clobber. ensureAcSeed used an unconditional .set(): a client that loaded after the
+   company doc was stripped but before the AC doc arrived briefly held the 3-seat starter chart and re-seeded it
+   over the real 143-seat chart (observed: chart wiped to 5 seats, no audit entry = a seed, not an edit). Fixed:
+   the seed now (1) refuses to write unless the local chart has >=10 seats, and (2) is a CREATE-ONLY transaction
+   that writes only if main_ac doesn't already exist — so a re-seed can never overwrite the live chart. */
+const BUILD=306;
 try{ window.EOS_BUILD=BUILD; }catch(e){}   // build 301: type EOS_BUILD in the console to confirm which build is actually live (there is no build # in the UI)
 // Build 303 (2026-12-28): HARDENING after a data-loss incident. Build 302's migration (seeding workspaces/main_pa
 // from the company doc) ran during a mixed-build deploy window with people mid-work; browsers took turns writing
@@ -6661,12 +6666,20 @@ function ensureAcSub(){
 function ensureAcSeed(){
   if(!MULTI || _acSeeded || _acDocExists!==false) return;
   const acc=(data.accountability)||null;
-  if(!(acc && Array.isArray(acc.seats) && acc.seats.length)) return;   // don't seed a blank chart — leave _acSeeded false so a client WITH the chart seeds it
+  // Build 306: HARDENED against the 305 seed-clobber. Two guards, either of which stops it:
+  //  (1) NEVER seed a tiny/default chart — a client that loaded after the company doc was stripped but before the
+  //      AC doc arrived can briefly hold the 3-seat starter chart; seeding that over the real one wiped everyone.
+  //      The real chart is large, so require a substantial seat count.
+  //  (2) CREATE-ONLY transaction — write ONLY if the doc doesn't already exist, so a re-seed can never overwrite an
+  //      existing main_ac whatever a stale _acDocExists says. (The old unconditional .set() is what caused the wipe.)
+  if(!(acc && Array.isArray(acc.seats) && acc.seats.length>=10)) return;
   _acSeeded=true;
-  const db=firebase.firestore(), email=((firebase.auth().currentUser||{}).email)||"";
+  const db=firebase.firestore(), email=((firebase.auth().currentUser||{}).email)||"", ref=db.doc(AC_PATH);
   const snap=JSON.parse(JSON.stringify(acc));
-  db.doc(AC_PATH).set({ accountability:snap, log:[], updatedAt:Date.now(), updatedBy:email })
-    .then(()=>{ _shadowAc=JSON.stringify(snap); })   // the server snapshot (exists=true) then drives shrinkCompanyAcOnce
+  const createOnly = db.runTransaction
+    ? db.runTransaction(tx=>tx.get(ref).then(s=>{ if(s.exists) return "exists"; tx.set(ref,{ accountability:snap, log:[], updatedAt:Date.now(), updatedBy:email }); return "created"; }))
+    : ref.get().then(s=>{ if(s.exists) return "exists"; return ref.set({ accountability:snap, log:[], updatedAt:Date.now(), updatedBy:email }).then(()=>"created"); });
+  createOnly.then(r=>{ if(r==="created") _shadowAc=JSON.stringify(snap); })   // the server snapshot (exists=true) then drives shrinkCompanyAcOnce
     .catch(e=>{ _acSeeded=false; console.error("ac seed failed",e); });
 }
 // Once the chart doc is the live source of truth, force ONE company-doc rewrite so the chart still sitting in a
