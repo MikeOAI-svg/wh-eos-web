@@ -5503,7 +5503,15 @@ let baseAt=0, remoteAt=0;
    over the real 143-seat chart (observed: chart wiped to 5 seats, no audit entry = a seed, not an edit). Fixed:
    the seed now (1) refuses to write unless the local chart has >=10 seats, and (2) is a CREATE-ONLY transaction
    that writes only if main_ac doesn't already exist — so a re-seed can never overwrite the live chart. */
-const BUILD=306;
+/* 307: People Analyzer rating flicker. Two causes, both fixed: (1) every +/−/Y/N click re-rendered the whole
+   People tab — now the button toggles in place (setRatePick) and the view re-renders ONLY when something structural
+   changes (Ready flips, you cross the bar, or the 3-examples set changes). (2) ~1s after each click the server echo
+   rebuilt the tab again, because peopleSig compared JSON.stringify of a record whose key order differs once it
+   round-trips through Firestore — now peopleSig uses an order-insensitive stringify, so our own echo matches and is
+   skipped. Net: a rating click no longer blinks (and no delayed second blink). */
+/* 308: V/TO archive — launching a V/TO draft first archives the live V/TO (incl. SWOT) to workspaces/main_vtoArchive;
+   leadership browses past versions via 🗄 Archive on the V/TO draft bar. */
+const BUILD=308;
 try{ window.EOS_BUILD=BUILD; }catch(e){}   // build 301: type EOS_BUILD in the console to confirm which build is actually live (there is no build # in the UI)
 // Build 303 (2026-12-28): HARDENING after a data-loss incident. Build 302's migration (seeding workspaces/main_pa
 // from the company doc) ran during a mixed-build deploy window with people mid-work; browsers took turns writing
@@ -6319,17 +6327,22 @@ function pulseSig(d){
 // (+ their history), or my own + my reports + everyone below me for the dashboard. Another person's edit no
 // longer touches the signature, so it can't rebuild my screen. The company report (paReport) shows everyone,
 // so it still signs the whole pa array. Unchanged ⇒ skip the rebuild; any real change the view shows ⇒ rebuild.
+// Build 307: ORDER-INSENSITIVE stringify for the blink guard. A record echoed back from Firestore can carry its
+// fields in a different key order than our local copy, so plain JSON.stringify(local)!==JSON.stringify(echo) even
+// when the content is identical — which defeated peopleSig and rebuilt the People tab ~1s after every rating click
+// (the "blinks again 3 seconds later" bug). Sorting keys makes the signature depend on content, not order.
+function _stableStringify(o){ return JSON.stringify(o, (k,v)=> (v && typeof v==="object" && !Array.isArray(v)) ? Object.keys(v).sort().reduce((a,key)=>{ a[key]=v[key]; return a; },{}) : v ); }
 function peopleSig(d){
   const co=Object.assign({}, companyOf(d)); delete co.pa;   // pa handled surgically below
-  const parts=["C|"+JSON.stringify(co)];
-  if(paReport){ parts.push("ALLPA|"+JSON.stringify((d&&d.pa)||[])); return parts.join("\n"); }   // company-wide rollup shows everyone
+  const parts=["C|"+_stableStringify(co)];
+  if(paReport){ parts.push("ALLPA|"+_stableStringify((d&&d.pa)||[])); return parts.join("\n"); }   // company-wide rollup shows everyone
   // Which people's pa records does the current view render?
   const who=new Set(); const add=n=>{ if(n) who.add((""+n).trim().toLowerCase()); };
   if(paPerson){ add(paPerson); }   // worksheet: just this person (paRec + paHistory are all this person)
   else { const me=myName(); add(me);   // dashboard: me + my direct reports + everyone below me
     try{ (evalReportsOf(me)||[]).forEach(add); }catch(e){}
     try{ (peopleBelowMe(me)||[]).forEach(add); }catch(e){} }
-  ((d&&d.pa)||[]).forEach(r=>{ if(r&&who.has((""+(r.person||"")).trim().toLowerCase())) parts.push("P|"+JSON.stringify(r)); });
+  ((d&&d.pa)||[]).forEach(r=>{ if(r&&who.has((""+(r.person||"")).trim().toLowerCase())) parts.push("P|"+_stableStringify(r)); });
   if(paPerson){ ((d&&d.teams)||[]).forEach(t=>{ if(!t||!t.id) return;
     (t.rocks||[]).forEach(r=>{ if(r&&sameName(r.owner,paPerson)) parts.push("R|"+t.id+"|"+JSON.stringify([r.id,r.title,r.status,r.milestones])); });
     (t.measurables||[]).forEach(m=>{ if(m&&sameName(m.owner,paPerson)) parts.push("M|"+t.id+"|"+JSON.stringify([m.id,m.name,m.goal,m.values])); });
@@ -8293,12 +8306,65 @@ function beginVtoDraft(){ if(!canDraftVto()) return;
   mergeCompany(comp=>{ comp.vtoDraft=snap; });   // persist the FULL draft first so later surgical merges have it to build on
   renderVision(); setSync("V/TO draft started — edit freely, then Launch when ready");
 }
+/* Build 308: V/TO ARCHIVE. Launching a draft used to overwrite the live V/TO (and its SWOT) with nothing kept.
+   Now the CURRENT live V/TO — read fresh from the server so every last SWOT entry is included — is appended to its
+   own doc (workspaces/main_vtoArchive, so it never grows the 1 MiB company doc) BEFORE the swap. If the archive
+   write fails, the launch is cancelled, so a V/TO is never lost. Leadership can browse past versions via 🗄 Archive. */
+const VTO_ARCHIVE_PATH=WS_PATH+"_vtoArchive";
+const VTO_ARCHIVE_KEEP=24;
+function archiveLiveVto(done){
+  let fs; try{ fs=firebase.firestore(); }catch(e){ fs=null; }
+  if(!fs || !fs.runTransaction){ done(false,"offline"); return; }
+  const email=((firebase.auth().currentUser||{}).email)||"";
+  fs.doc(WS_PATH).get().then(cs=>{
+    const st=(cs.exists&&cs.data()&&cs.data().state)||{};
+    const live=JSON.parse(JSON.stringify(st.vto||data.vto||{}));
+    const entry={ id:uid(), at:Date.now(), by:(myName()||email), label:"V/TO as of "+new Date().toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}), vto:live };
+    const ref=fs.doc(VTO_ARCHIVE_PATH);
+    return fs.runTransaction(tx=>tx.get(ref).then(snap=>{
+      const list=(snap.exists&&Array.isArray(snap.data().list))?snap.data().list.slice():[];
+      list.push(entry); while(list.length>VTO_ARCHIVE_KEEP) list.shift();
+      tx.set(ref,{ list, updatedAt:Date.now(), updatedBy:email });
+    }));
+  }).then(()=>done(true)).catch(e=>{ console.error("vto archive failed",e); done(false,(e&&(e.code||e.message))||"error"); });
+}
 function publishVtoDraft(){ if(!canDraftVto()||!data.vtoDraft) return;
-  if(!confirm("Launch this draft as the live V/TO?\n\nIt replaces the current V/TO for everyone.")) return;
-  data.vto=JSON.parse(JSON.stringify(data.vtoDraft)); delete data.vtoDraft; vtoDraftMode=false;
-  const snap=JSON.parse(JSON.stringify(data.vto));
-  mergeCompany(comp=>{ comp.vto=snap; delete comp.vtoDraft; });   // swap live←draft and clear the draft, in one guarded write
-  renderVision(); setSync("Draft launched as the live V/TO ✓");
+  if(!confirm("Launch this draft as the live V/TO?\n\nIt replaces the current V/TO for everyone. The current V/TO (including its SWOT) is archived first — see 🗄 Archive.")) return;
+  setSync("Archiving the current V/TO…");
+  archiveLiveVto((ok,err)=>{
+    if(!ok){ setSync("⚠ Couldn't archive the current V/TO ("+err+") — launch cancelled, nothing changed", true); return; }
+    data.vto=JSON.parse(JSON.stringify(data.vtoDraft)); delete data.vtoDraft; vtoDraftMode=false;
+    const snap=JSON.parse(JSON.stringify(data.vto));
+    mergeCompany(comp=>{ comp.vto=snap; delete comp.vtoDraft; });   // swap live←draft and clear the draft, in one guarded write
+    renderVision(); setSync("Draft launched as the live V/TO ✓ (previous V/TO archived)");
+  });
+}
+// Read-only view of one archived V/TO. Financials and SWOT honor the same gates as the live V/TO.
+function archivedVtoHtml(v){
+  v=v||{};
+  const items=a=>(a&&a.length)?'<ul class="vto-check">'+a.map(it=>`<li class="${itemDone(it)?"done":""}"><span class="vc-t">${esc(itemText(it))}</span>${itemOwner(it)?`<span class="vc-owner">${esc(itemOwner(it))}</span>`:""}</li>`).join("")+'</ul>':'<div class="vto-meta">—</div>';
+  const fin=o=>canSeeFinancials()&&o&&(o.revenue||o.profit)?`<div class="vto-meta vto-fin">🔒 Revenue: <b>${esc(o.revenue)||"—"}</b> · Profit: <b>${esc(o.profit)||"—"}</b></div>`:"";
+  const plan=(title,o,listKey)=>o?`<div class="vto-card"><h3>${title}</h3><div class="vto-meta">Future Date: <b>${esc(o.date||"")}</b> · Measurables: <b>${esc(o.measurables||"")}</b></div>${fin(o)}${items(o[listKey])}</div>`:"";
+  let h=plan("3-Year Picture",v.threeYear,"bullets")+plan("WH 1-Year Plan",v.oneYear,"goals")+plan("WH Quarterly Rocks",v.quarterRocks,"rocks")
+    +plan("HQ 1-Year Plan",v.hqPlan,"goals")+plan("Texas 1-Year Plan",v.txPlan,"goals")+plan("Virginia 1-Year Plan",v.vaPlan,"goals")
+    +(Array.isArray(v.issues)&&v.issues.length?`<div class="vto-card"><h3>Future Issues List</h3>${items(v.issues)}</div>`:"");
+  if(canSeeSwot() && v.swot && swotHasContent(v.swot)){
+    h+=`<div class="vto-card swot-card"><h3>SWOT Analysis</h3><div class="swot-grid">${SWOT_QUADS.map(d=>{ const its=swotList(v.swot,d.k);
+      return `<div class="swot-q sw-${d.cls}"><div class="swot-qh"><span>${d.label}</span><small>${d.sub}</small></div><ul class="swot-items">${its.length?its.map(it=>`<li><span class="sw-t">${esc(it.text)}</span><span class="sw-by">${esc(firstNameOf(it.by))}</span></li>`).join(""):'<li class="sw-empty">No entries.</li>'}</ul></div>`; }).join("")}</div></div>`;
+  }
+  return h;
+}
+function showVtoArchive(){ if(!canDraftVto()) return;
+  openSheet(`<h2>🗄 V/TO Archive</h2><div class="hint">Loading…</div><div class="sheet-actions"><button class="btn" id="va-close">Close</button></div>`);
+  $("#va-close").onclick=closeSheet;
+  let fs; try{ fs=firebase.firestore(); }catch(e){ fs=null; } if(!fs) return;
+  fs.doc(VTO_ARCHIVE_PATH).get().then(snap=>{
+    const list=((snap.exists&&snap.data().list)||[]).slice().reverse();   // newest first
+    const body=list.length? list.map(e=>`<details class="vto-arch"><summary><b>${esc(e.label||"Archived V/TO")}</b> <span class="hint">· replaced by a launch by ${esc(e.by||"")}</span></summary><div class="vto-arch-body">${archivedVtoHtml(e.vto)}</div></details>`).join("")
+      : `<div class="hint">No archived V/TOs yet. Each time a draft is launched, the V/TO it replaces (with its SWOT) is saved here.</div>`;
+    openSheet(`<h2>🗄 V/TO Archive</h2><div class="hint" style="margin-bottom:10px">Read-only copies of each V/TO as it stood right before a new draft was launched.</div>${body}<div class="sheet-actions"><button class="btn" id="va-close">Close</button></div>`);
+    $("#va-close").onclick=closeSheet;
+  }).catch(e=>{ console.error("vto archive read",e); setSync("Couldn't open the V/TO archive",true); });
 }
 function discardVtoDraft(){ if(!canDraftVto()||!data.vtoDraft) return;
   if(!confirm("Discard this V/TO draft? The live V/TO is unchanged.")) return;
@@ -8310,13 +8376,13 @@ function vtoDraftBanner(){
   if(!canDraftVto()) return "";
   if(vtoDraftMode) return `<div class="vto-draft-bar on">
       <span>✏️ <b>Editing a DRAFT</b> of the V/TO — nothing here goes live until you Launch.</span>
-      <span class="vdb-actions"><button class="btn sm" data-vto-launch>🚀 Launch draft</button><button class="btn ghost sm" data-vto-viewlive>View live</button><button class="btn ghost sm" data-vto-discard>Discard</button></span></div>`;
+      <span class="vdb-actions"><button class="btn sm" data-vto-launch>🚀 Launch draft</button><button class="btn ghost sm" data-vto-viewlive>View live</button><button class="btn ghost sm" data-vto-discard>Discard</button><button class="btn ghost sm" data-vto-archive>🗄 Archive</button></span></div>`;
   if(data.vtoDraft) return `<div class="vto-draft-bar">
       <span>📝 A <b>V/TO draft</b> is in progress — the live V/TO below is unchanged.</span>
-      <span class="vdb-actions"><button class="btn sm" data-vto-editdraft>Edit draft</button><button class="btn ghost sm" data-vto-discard>Discard</button></span></div>`;
+      <span class="vdb-actions"><button class="btn sm" data-vto-editdraft>Edit draft</button><button class="btn ghost sm" data-vto-discard>Discard</button><button class="btn ghost sm" data-vto-archive>🗄 Archive</button></span></div>`;
   return `<div class="vto-draft-bar">
       <span>Revise the V/TO without changing what the team sees — work in a draft, then launch when ready.</span>
-      <span class="vdb-actions"><button class="btn sm" data-vto-startdraft>＋ Create a draft</button></span></div>`;
+      <span class="vdb-actions"><button class="btn sm" data-vto-startdraft>＋ Create a draft</button><button class="btn ghost sm" data-vto-archive>🗄 Archive</button></span></div>`;
 }
 function wireVtoDraftBar(wrap){
   const on=(sel,fn)=>{ const b=wrap.querySelector(sel); if(b) b.onclick=fn; };
@@ -8325,6 +8391,7 @@ function wireVtoDraftBar(wrap){
   on("[data-vto-viewlive]", ()=>{ vtoDraftMode=false; renderVision(); });
   on("[data-vto-launch]", publishVtoDraft);
   on("[data-vto-discard]", discardVtoDraft);
+  on("[data-vto-archive]", showVtoArchive);
 }
 
 /* ===== Printable Company Snapshot (Company Health + V/TO + Accountability Chart) =====
@@ -15763,6 +15830,11 @@ function printPaReport(q, people, rep, scope){
 
 const rateBtns=(val,cb)=>RATE.map(r=>`<button class="rt ${val===r?"on r"+r.replace("/","")+"":""}" data-rate="${esc(r)}" title="${RATE_LABEL[r]}">${r}</button>`).join("");
 const ynBtns=v=>["Y","N"].map(x=>`<button class="rt ${v===x?"on "+(x==="Y"?"ry":"rn"):""}" data-yn="${x}">${x==="Y"?"Yes":"No"}</button>`).join("");
+// Build 307: toggle a rating button's selected state IN PLACE (no full re-render) — kills the per-click flicker.
+// Mirrors the exact classes rateBtns/ynBtns produce for the selected button.
+function setRatePick(btn, isYN){ const grp=btn.parentNode; if(!grp) return;
+  grp.querySelectorAll(".rt").forEach(x=>{ x.className="rt"; });
+  btn.className = isYN ? ("rt on "+(btn.dataset.yn==="Y"?"ry":"rn")) : ("rt on r"+(btn.dataset.rate||"").replace("/","")); }
 
 function renderPeople(){
   const wrap=$("#peopleWrap"), me=myName();
@@ -15855,11 +15927,15 @@ function renderPeople(){
   if(!archived){
   wrap.querySelectorAll('.pa-grid[data-scope="self"] [data-cv]').forEach(cell=>{
     cell.querySelectorAll("[data-rate]").forEach(b=>b.onclick=()=>{
-      const r=paRec(me,q,true); r.self.v[cell.dataset.cv]=b.dataset.rate; r.self.at=todayIso(); r.self.by=myEmail(); savePaRec(r); renderPeople(); });
+      const r=paRec(me,q,true); const was=rateDone(r.self);
+      r.self.v[cell.dataset.cv]=b.dataset.rate; r.self.at=todayIso(); r.self.by=myEmail(); savePaRec(r);
+      setRatePick(b,false); if(rateDone(r.self)!==was) renderPeople(); });   // re-render only when the Ready/Incomplete pill flips
   });
   wrap.querySelectorAll('.pa-grid[data-scope="self"] [data-gwc]').forEach(cell=>{
     cell.querySelectorAll("[data-yn]").forEach(b=>b.onclick=()=>{
-      const r=paRec(me,q,true); r.self[cell.dataset.gwc]=b.dataset.yn; r.self.at=todayIso(); r.self.by=myEmail(); savePaRec(r); renderPeople(); });
+      const r=paRec(me,q,true); const was=rateDone(r.self);
+      r.self[cell.dataset.gwc]=b.dataset.yn; r.self.at=todayIso(); r.self.by=myEmail(); savePaRec(r);
+      setRatePick(b,true); if(rateDone(r.self)!==was) renderPeople(); });
   });
   // your own written answers for the conversation (debounced so typing is smooth; no re-render)
   wrap.querySelectorAll("[data-selfqc]").forEach(t=>t.oninput=()=>{ const r=paRec(me,q,true); r.selfQc=r.selfQc||{}; r.selfQc[t.dataset.selfqc]=t.value; savePaRecDebounced(r); });
@@ -16085,14 +16161,17 @@ function renderPAWorksheet(){
   // Open a PAST quarter's full conversation straight from the track record (read-only archive).
   wrap.querySelectorAll("[data-open-paq]").forEach(b=>b.onclick=()=>{ paQuarter=b.dataset.openPaq; renderPAWorksheet(); });
   if(canEdit){   // only the direct leader (or HR) gets the interactive handlers; higher-ups view read-only
+  // Build 307: rating clicks toggle the button IN PLACE (no flicker) and re-render the worksheet ONLY when the
+  // structure actually changes — crossing the bar, completing a rating, or changing which values need 3 examples.
+  const wsSig=()=>{ const src=rateDone(r.final)?r.final:r.sup; return belowBar(src)+"|"+rateDone(r.sup)+"|"+rateDone(r.final)+"|"+barBreaches(src).map(b=>b.k).join(","); };
   wrap.querySelectorAll('.pa-grid[data-scope="sup"] [data-cv]').forEach(c=>c.querySelectorAll("[data-rate]").forEach(b=>b.onclick=()=>{
-    r.sup.v[c.dataset.cv]=b.dataset.rate; r.sup.at=todayIso(); r.sup.by=myEmail(); savePaRec(r); renderPAWorksheet(); }));
+    const s0=wsSig(); r.sup.v[c.dataset.cv]=b.dataset.rate; r.sup.at=todayIso(); r.sup.by=myEmail(); savePaRec(r); setRatePick(b,false); if(wsSig()!==s0) renderPAWorksheet(); }));
   wrap.querySelectorAll('.pa-grid[data-scope="sup"] [data-gwc]').forEach(c=>c.querySelectorAll("[data-yn]").forEach(b=>b.onclick=()=>{
-    r.sup[c.dataset.gwc]=b.dataset.yn; r.sup.at=todayIso(); r.sup.by=myEmail(); savePaRec(r); renderPAWorksheet(); }));
+    const s0=wsSig(); r.sup[c.dataset.gwc]=b.dataset.yn; r.sup.at=todayIso(); r.sup.by=myEmail(); savePaRec(r); setRatePick(b,true); if(wsSig()!==s0) renderPAWorksheet(); }));
   wrap.querySelectorAll('.pa-grid[data-scope="final"] [data-cv]').forEach(c=>c.querySelectorAll("[data-rate]").forEach(b=>b.onclick=()=>{
-    r.final.v[c.dataset.cv]=b.dataset.rate; r.final.at=todayIso(); r.final.by=myEmail(); savePaRec(r); renderPAWorksheet(); }));
+    const s0=wsSig(); r.final.v[c.dataset.cv]=b.dataset.rate; r.final.at=todayIso(); r.final.by=myEmail(); savePaRec(r); setRatePick(b,false); if(wsSig()!==s0) renderPAWorksheet(); }));
   wrap.querySelectorAll('.pa-grid[data-scope="final"] [data-gwc]').forEach(c=>c.querySelectorAll("[data-yn]").forEach(b=>b.onclick=()=>{
-    r.final[c.dataset.gwc]=b.dataset.yn; r.final.at=todayIso(); r.final.by=myEmail(); savePaRec(r); renderPAWorksheet(); }));
+    const s0=wsSig(); r.final[c.dataset.gwc]=b.dataset.yn; r.final.at=todayIso(); r.final.by=myEmail(); savePaRec(r); setRatePick(b,true); if(wsSig()!==s0) renderPAWorksheet(); }));
   wrap.querySelectorAll("[data-note]").forEach(t=>t.oninput=()=>{ r.notes[t.dataset.note]=t.value; savePaRecDebounced(r); });
   wrap.querySelectorAll("[data-qc]").forEach(t=>t.oninput=()=>{ r.qc[t.dataset.qc]=t.value; savePaRecDebounced(r); });
   $("#pa-copy").onclick=()=>{ r.final={v:Object.assign({},r.sup.v), g:r.sup.g, w:r.sup.w, c:r.sup.c, at:todayIso(), by:myEmail()}; savePaRec(r); renderPAWorksheet(); };
